@@ -10,6 +10,28 @@ namespace AudioCutter;
 public static class AudioTools
 {
     public sealed record TrackTags(string? Title = null, string? Artist = null, string? Album = null);
+    public static async Task<bool> HasVideoAsync(string input)
+    {
+        var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=index:stream_disposition=attached_pic", "-of", "json", input]);
+        using var json = JsonDocument.Parse(output);
+        return json.RootElement.TryGetProperty("streams", out var streams) && streams.EnumerateArray().Any(stream =>
+            !stream.TryGetProperty("disposition", out var disposition) || !disposition.TryGetProperty("attached_pic", out var attached) || attached.GetInt32() == 0);
+    }
+
+    public static Task<byte[]> ReadVideoFrameAsync(string input, double time) => RunBinaryAsync("ffmpeg",
+        ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", Math.Max(0, time).ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=640:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]);
+
+    public static async Task ExportVideoAsync(string input, string output, double start, double end)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, $".audio-cutter-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.######", CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temporary };
+            await RunTextAsync("ffmpeg", arguments);
+            File.Move(temporary, output, overwrite: true);
+        }
+        finally { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
     private static readonly Regex SilenceRegex = new(@"silence_(start|end):\s*(-?\d+(?:\.\d+)?)", RegexOptions.Compiled);
 
     public static bool IsFfmpegAvailable(out string message)
@@ -148,11 +170,11 @@ public static class AudioTools
         return clips;
     }
 
-    public static async Task ExportMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate = null, bool overwrite = true, TrackTags? tags = null)
+    public static async Task ExportMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate = null, bool overwrite = true, TrackTags? tags = null, bool coverArt = false)
     {
         if (overwrite)
         {
-            await EncodeMp3Async(input, output, start, end, bitrate, sampleRate, tags);
+            await EncodeMp3Async(input, output, start, end, bitrate, sampleRate, tags, coverArt);
             return;
         }
 
@@ -163,7 +185,7 @@ public static class AudioTools
         var ownsTemporary = true;
         try
         {
-            await EncodeMp3Async(input, temporary, start, end, bitrate, sampleRate, tags);
+            await EncodeMp3Async(input, temporary, start, end, bitrate, sampleRate, tags, coverArt);
             File.Move(temporary, output, overwrite: false);
             ownsTemporary = false;
         }
@@ -173,10 +195,26 @@ public static class AudioTools
         }
     }
 
-    private static async Task EncodeMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate, TrackTags? tags)
+    private static async Task EncodeMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate, TrackTags? tags, bool coverArt)
     {
-        var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.###", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.###", CultureInfo.InvariantCulture), "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", bitrate };
-        arguments.AddRange(["-map_metadata", "-1", "-map_metadata:s:a", "-1", "-map_chapters", "-1", "-write_id3v1", "0"]);
+        var position = start.ToString("0.######", CultureInfo.InvariantCulture);
+        var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", position, "-i", input };
+        string? coverPath = null;
+        try
+        {
+        if (coverArt)
+        {
+            var frame = await ReadVideoFrameAsync(input, start);
+            if (frame.Length == 0) throw new InvalidOperationException("No video frame was found for cover art.");
+            coverPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, $".audio-cutter-cover-{Guid.NewGuid():N}.jpg");
+            await File.WriteAllBytesAsync(coverPath, frame);
+            arguments.AddRange(["-i", coverPath]);
+        }
+        arguments.AddRange(["-t", (end - start).ToString("0.######", CultureInfo.InvariantCulture), "-map", "0:a:0"]);
+        if (coverArt) arguments.AddRange(["-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]);
+        else arguments.Add("-vn");
+        arguments.AddRange(["-c:a", "libmp3lame", "-b:a", bitrate]);
+        arguments.AddRange(["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-write_id3v1", "0"]);
         if (tags is not null)
         {
             if (!string.IsNullOrWhiteSpace(tags.Title)) arguments.AddRange(["-metadata", "title=" + tags.Title]);
@@ -186,6 +224,8 @@ public static class AudioTools
         if (sampleRate is not null) { arguments.Add("-ar"); arguments.Add(sampleRate.Value.ToString(CultureInfo.InvariantCulture)); }
         arguments.Add(output);
         await RunTextAsync("ffmpeg", arguments);
+        }
+        finally { if (coverPath is not null) { try { File.Delete(coverPath); } catch (IOException) { } catch (UnauthorizedAccessException) { } } }
     }
 
     private static double AutoPause(IEnumerable<double> gaps)

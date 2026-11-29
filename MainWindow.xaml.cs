@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -37,6 +38,10 @@ public partial class MainWindow : Window
     private string? _lastOpenFolder;
     private string? _lastSaveFolder;
     private bool _updatingZoom;
+    private bool _hasVideo;
+    private string? _lastRecognitionDetails;
+    private int _previewGeneration;
+    private readonly VideoDrawing _videoDrawing = new();
 
     public MainWindow()
     {
@@ -52,9 +57,14 @@ public partial class MainWindow : Window
         Waveform.ClipPlayRequested += clip => { SelectClip(clip); StartPlayback(clip.Start, clip.End, clip); };
         Waveform.ClipSaveRequested += async clip => { SelectClip(clip); await SaveClipAsync(clip, forceDialog: true); };
         Waveform.ClipRemoveRequested += RemoveClip;
+        Waveform.ClipVideoSaveRequested += async clip => { SelectClip(clip); await SaveVideoAsync(clip); };
+        _videoDrawing.Player = _player;
+        _videoDrawing.Rect = new Rect(0, 0, 16, 9);
+        VideoImage.Source = new DrawingImage(_videoDrawing);
         _playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
         _playbackTimer.Tick += PlaybackTimer_Tick;
         _player.MediaEnded += (_, _) => StopPlayback();
+        _player.MediaOpened += (_, _) => { if (_player.NaturalVideoWidth > 0 && _player.NaturalVideoHeight > 0) _videoDrawing.Rect = new Rect(0, 0, _player.NaturalVideoWidth, _player.NaturalVideoHeight); };
         _player.MediaFailed += (_, e) => { StopPlayback(); ShowError("Playback failed.\n\n" + e.ErrorException.Message); };
         Loaded += MainWindow_Loaded;
         Closing += OnClosing;
@@ -137,12 +147,18 @@ public partial class MainWindow : Window
             var bitrateTask = AudioTools.GetAudioBitrateAsync(path);
             var sampleRateTask = AudioTools.GetAudioSampleRateAsync(path);
             var metadataTask = AudioTools.GetComfyMetadataAsync(path);
-            await Task.WhenAll(durationTask, peaksTask, bitrateTask, sampleRateTask, metadataTask);
+            var videoTask = AudioTools.HasVideoAsync(path);
+            await Task.WhenAll(durationTask, peaksTask, bitrateTask, sampleRateTask, metadataTask, videoTask);
 
             _sourceFile = path;
             _lastOpenFolder = Path.GetDirectoryName(path);
             _duration = durationTask.Result;
             _sourceSampleRate = sampleRateTask.Result;
+            _hasVideo = videoTask.Result;
+            ++_previewGeneration;
+            FirstFrameImage.Source = LastFrameImage.Source = null;
+            VideoPanel.Visibility = _hasVideo ? Visibility.Visible : Visibility.Collapsed;
+            Waveform.CanSaveVideo = _hasVideo;
             var metadata = metadataTask.Result;
             ComfyPanel.Visibility = metadata is null ? Visibility.Collapsed : Visibility.Visible;
             ComfyModels.Text = metadata is null ? "" : "Models: " + (metadata.Models.Count == 0 ? "not specified" : string.Join(", ", metadata.Models));
@@ -200,6 +216,47 @@ public partial class MainWindow : Window
         _playbackTimer.Start();
         Waveform.SetPlaybackPosition(start);
         StatusLabel.Text = stopAt is null ? "Playing…" : "Playing selected fragment…";
+        if (_hasVideo && VideoExpander.IsExpanded) _ = UpdateVideoFramesAsync(start, stopAt ?? _duration);
+    }
+
+    private void VideoExpander_Expanded(object sender, RoutedEventArgs e)
+    {
+        if (!_hasVideo) return;
+        var start = _isPlaying ? (_playingClip?.Start ?? 0) : (_activeClip?.Start ?? 0);
+        var end = _isPlaying ? (_stopAt ?? _duration) : (_activeClip?.End ?? _duration);
+        _ = UpdateVideoFramesAsync(start, end);
+    }
+
+    private async Task UpdateVideoFramesAsync(double start, double end)
+    {
+        if (!_hasVideo || _sourceFile is null) return;
+        var generation = ++_previewGeneration;
+        var source = _sourceFile;
+        FirstFrameImage.Source = LastFrameImage.Source = null;
+        try
+        {
+            var first = AudioTools.ReadVideoFrameAsync(source, start);
+            var last = AudioTools.ReadVideoFrameAsync(source, Math.Max(start, end - .04));
+            await Task.WhenAll(first, last);
+            var lastBytes = last.Result;
+            if (lastBytes.Length == 0) lastBytes = await AudioTools.ReadVideoFrameAsync(source, Math.Max(start, end - .5));
+            if (generation != _previewGeneration) return;
+            FirstFrameImage.Source = DecodeImage(first.Result);
+            LastFrameImage.Source = DecodeImage(lastBytes);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or NotSupportedException)
+        {
+            if (generation == _previewGeneration) StatusLabel.Text = "Could not load video preview frames: " + exception.Message;
+        }
+    }
+
+    private static BitmapImage? DecodeImage(byte[] bytes)
+    {
+        if (bytes.Length == 0) return null;
+        using var stream = new MemoryStream(bytes);
+        var image = new BitmapImage();
+        image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = stream; image.EndInit(); image.Freeze();
+        return image;
     }
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
@@ -350,7 +407,7 @@ public partial class MainWindow : Window
         {
             StopPlayback();
             SetBusy(true, "Recognizing voice… The first run may download the speech model.");
-            var result = await VoiceRecognition.RecognizeAsync(_sourceFile, language, ranges, transliterate);
+            var result = await VoiceRecognition.RecognizeAsync(_sourceFile, language, ranges, transliterate, device: _settings.RecognitionDevice);
             if (result.Results.Length != clips.Length) throw new InvalidOperationException("Speech recognition returned an unexpected number of results.");
             var recognized = 0;
             for (var i = 0; i < clips.Length; i++)
@@ -363,7 +420,8 @@ public partial class MainWindow : Window
                 clips[i].Language = result.Language;
                 recognized++;
             }
-            StatusLabel.Text = $"Recognized {recognized} of {clips.Length} windows ({result.Language}); unrecognized names were kept.";
+            StatusLabel.Text = $"Recognized {recognized} of {clips.Length} windows ({result.Language}) using Whisper small on {result.Device?.ToUpperInvariant() ?? "CPU"}. {result.Notice}";
+            _lastRecognitionDetails = $"Last run: {result.Device?.ToUpperInvariant() ?? "CPU"}; language {result.Language}.\n{result.Notice}";
         }
         catch (Exception exception) { ShowError("Could not recognize voice.\n\n" + exception.Message); }
         finally { SetBusy(false); }
@@ -426,7 +484,7 @@ public partial class MainWindow : Window
         var quality = SelectedBitrate();
         var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
         var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
-        var items = _clips.Select((clip, index) => new BatchExport.Item(FilenameFormatter.Format(clip.Name, index + 1, clip.Language, quality, _settings), clip.Start, clip.End, TagsFor(clip))).ToArray();
+        var items = _clips.Select((clip, index) => new BatchExport.Item(FilenameFormatter.Format(clip.Name, index + 1, clip.Language, quality, _settings), clip.Start, clip.End, TagsFor(clip), AddVideoCover)).ToArray();
         try
         {
             SetBusy(true, "Saving fragments…");
@@ -456,7 +514,7 @@ public partial class MainWindow : Window
             {
                 SetBusy(true, $"Saving {fileName}…");
                 var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
-                var saved = await BatchExport.SaveAsync(_sourceFile, folder, [new BatchExport.Item(fileName, clip.Start, clip.End, TagsFor(clip))], quality, AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate));
+                var saved = await BatchExport.SaveAsync(_sourceFile, folder, [new BatchExport.Item(fileName, clip.Start, clip.End, TagsFor(clip), AddVideoCover)], quality, AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate));
                 StatusLabel.Text = $"Saved {Path.GetFileName(saved[0])}";
             }
             catch (Exception exception) { ShowError("Could not save the MP3 file.\n\n" + exception.Message); }
@@ -485,7 +543,7 @@ public partial class MainWindow : Window
             SetBusy(true, $"Saving {Path.GetFileName(dialog.FileName)}…");
             var kbps = int.Parse(quality[..^1], System.Globalization.CultureInfo.InvariantCulture);
             var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
-            await AudioTools.ExportMp3Async(_sourceFile, dialog.FileName, clip.Start, clip.End, quality, sampleRate, tags: TagsFor(clip));
+            await AudioTools.ExportMp3Async(_sourceFile, dialog.FileName, clip.Start, clip.End, quality, sampleRate, tags: TagsFor(clip), coverArt: AddVideoCover);
             StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}";
         }
         catch (Exception exception) { ShowError("Could not save the MP3 file.\n\n" + exception.Message); }
@@ -579,6 +637,26 @@ public partial class MainWindow : Window
     }
 
     private AudioTools.TrackTags? TagsFor(CutClip clip) => _settings.AddTags ? EffectiveTags(clip) : null;
+    private bool AddVideoCover => _hasVideo && _settings.AddTags && _settings.AddCoverArt;
+
+    private void VoiceInfo_Click(object sender, RoutedEventArgs e) => MessageBox.Show(this,
+        "Model: Whisper small, multilingual (approximately 244 million parameters; 99 languages).\n" +
+        "Engine: faster-whisper / CTranslate2. CPU uses int8; NVIDIA CUDA uses int8/float16.\n" +
+        "The full distribution includes the model and runs offline. Change the device in Settings.\n\n" +
+        (_lastRecognitionDetails ?? "No recognition has been run this session."), "Voice recognition model", MessageBoxButton.OK, MessageBoxImage.Information);
+
+    private async Task SaveVideoAsync(CutClip clip)
+    {
+        if (_sourceFile is null || !_hasVideo || _isBusy) return;
+        var mp3Name = FilenameFormatter.Format(clip.Name, Math.Max(1, _clips.IndexOf(clip) + 1), clip.Language, SelectedBitrate(), _settings);
+        var dialog = new SaveFileDialog { Title = "Save video fragment", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true, FileName = Path.ChangeExtension(mp3Name, ".mp4"), InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), OverwritePrompt = true };
+        if (dialog.ShowDialog(this) != true) return;
+        if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(_sourceFile), StringComparison.OrdinalIgnoreCase)) { ShowError("Choose a different filename so the source file is preserved."); return; }
+        _lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
+        try { SetBusy(true, "Saving video fragment…"); await AudioTools.ExportVideoAsync(_sourceFile, dialog.FileName, clip.Start, clip.End); StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}"; }
+        catch (Exception exception) { ShowError("Could not save the video fragment.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
+    }
 
     private void EditTags_Click(object sender, RoutedEventArgs e)
     {

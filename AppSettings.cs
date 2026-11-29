@@ -14,6 +14,8 @@ public sealed class AppSettings
     public bool UseUnderscores { get; set; } = true;
     public bool Transliterate { get; set; } = true;
     public bool AddTags { get; set; } = true;
+    public bool AddCoverArt { get; set; }
+    public string RecognitionDevice { get; set; } = "auto";
     public string DefaultArtist { get; set; } = "";
     public string DefaultAlbum { get; set; } = "";
     public bool UseMask { get; set; }

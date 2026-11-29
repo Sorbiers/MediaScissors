@@ -9,9 +9,9 @@ public static class VoiceRecognition
 {
     public sealed record Range(double Start, double End);
     public sealed record Result(string Text, string Name);
-    public sealed record Response(string Language, Result[] Results);
+    public sealed record Response(string Language, Result[] Results, string? Device = null, string? Notice = null);
 
-    public static async Task<Response> RecognizeAsync(string source, string language, Range[] clips, bool transliterate = true, string? packageDirectory = null)
+    public static async Task<Response> RecognizeAsync(string source, string language, Range[] clips, bool transliterate = true, string? packageDirectory = null, string device = "auto")
     {
         var packageRoot = packageDirectory is null ? AppContext.BaseDirectory : Path.GetFullPath(packageDirectory);
         var bundledPython = Path.Combine(packageRoot, "runtime", "python.exe");
@@ -28,6 +28,8 @@ public static class VoiceRecognition
         var model = Directory.Exists(bundledModel) ? bundledModel : "small";
         if (!File.Exists(script) || !File.Exists(ffmpeg))
             throw new InvalidOperationException("recognize_voice.py and ffmpeg.exe must be beside AudioCutter.exe.");
+        async Task<Response> RunAsync(string chosenDevice)
+        {
         var info = new ProcessStartInfo(python)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
@@ -36,6 +38,8 @@ public static class VoiceRecognition
             StandardInputEncoding = new UTF8Encoding(false),
         };
         info.Environment["PYTHONIOENCODING"] = "utf-8";
+        var cudaFolder = Path.Combine(packageRoot, "cuda");
+        if (Directory.Exists(cudaFolder)) info.Environment["PATH"] = cudaFolder + Path.PathSeparator + (info.Environment.TryGetValue("PATH", out var path) ? path : "");
         if (useBundledPython)
         {
             info.Environment["PYTHONHOME"] = Path.GetDirectoryName(bundledPython)!;
@@ -47,7 +51,7 @@ public static class VoiceRecognition
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start speech recognition.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new { input = source, language, ffmpeg, model, transliterate, clips = clips.Select(c => new { start = c.Start, end = c.End }) }));
+        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new { input = source, language, ffmpeg, model, transliterate, device = chosenDevice, clips = clips.Select(c => new { start = c.Start, end = c.End }) }));
         process.StandardInput.Close();
         await Task.WhenAll(output, error, process.WaitForExitAsync());
         if (process.ExitCode != 0)
@@ -57,5 +61,13 @@ public static class VoiceRecognition
         }
         return JsonSerializer.Deserialize<Response>(await output, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new InvalidOperationException("Speech recognition returned no results.");
+        }
+        try { return await RunAsync(device); }
+        catch (InvalidOperationException exception) when (device == "auto" && exception.Message.Contains("AUDIOCUTTER_GPU_ATTEMPT", StringComparison.Ordinal))
+        {
+            var result = await RunAsync("cpu");
+            var detail = exception.Message.Replace("AUDIOCUTTER_GPU_ATTEMPT", "").Replace("AUDIOCUTTER_GPU_ERROR:", "").Trim();
+            return result with { Notice = "NVIDIA GPU unavailable; used CPU. " + detail };
+        }
     }
 }

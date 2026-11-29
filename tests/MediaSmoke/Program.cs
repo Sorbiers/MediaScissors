@@ -1,6 +1,6 @@
 using AudioCutter;
 
-if (args.Length != 2) throw new ArgumentException("Pass a source and an output path.");
+if (args.Length is < 2 or > 3) throw new ArgumentException("Pass a source, an output path, and optionally a package directory.");
 if (!AudioTools.IsFfmpegAvailable(out var error)) throw new Exception(error);
 var duration = await AudioTools.GetDurationAsync(args[0]);
 var bitrate = await AudioTools.GetAudioBitrateAsync(args[0]);
@@ -27,10 +27,12 @@ foreach (var lowRate in new[] { 16, 144 })
     if (actual != lowRate * 1000) throw new Exception($"Expected {lowRate} kbps, got {actual} bps.");
     Console.WriteLine($"Verified {lowRate} kbps export.");
 }
-var voice = await VoiceRecognition.RecognizeAsync(args[0], "en", clips.Take(3).Select(c => new VoiceRecognition.Range(c.Start, c.End)).ToArray());
+var voice = await VoiceRecognition.RecognizeAsync(args[0], "en", clips.Take(3).Select(c => new VoiceRecognition.Range(c.Start, c.End)).ToArray(), packageDirectory: args.Length == 3 ? args[2] : null);
 if (voice.Results.Length != 3 || voice.Results.All(r => string.IsNullOrEmpty(r.Name))) throw new Exception("Speech recognition returned no names.");
+if (voice.Device is not ("cpu" or "cuda")) throw new Exception("Recognition device was not reported.");
+Console.WriteLine($"Recognition device: {voice.Device}; {voice.Notice}");
 foreach (var item in voice.Results) Console.WriteLine($"{item.Text} => {item.Name}");
-var original = await VoiceRecognition.RecognizeAsync(args[0], "en", clips.Take(1).Select(c => new VoiceRecognition.Range(c.Start, c.End)).ToArray(), false);
+var original = await VoiceRecognition.RecognizeAsync(args[0], "en", clips.Take(1).Select(c => new VoiceRecognition.Range(c.Start, c.End)).ToArray(), false, packageDirectory: args.Length == 3 ? args[2] : null);
 if (original.Results.Length != 1 || string.IsNullOrEmpty(original.Results[0].Name)) throw new Exception("Recognition without transliteration returned no name.");
 if (original.Results[0].Text.Any(char.IsUpper) && !original.Results[0].Name.Any(char.IsUpper)) throw new Exception("Original case was not preserved.");
 Console.WriteLine($"Original alphabet: {original.Results[0].Text} => {original.Results[0].Name}");

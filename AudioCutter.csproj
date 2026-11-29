@@ -5,12 +5,14 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <Version>3.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\app_icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="tools\ffmpeg.exe;tools\ffprobe.exe" Condition="Exists('tools\ffmpeg.exe') and Exists('tools\ffprobe.exe')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Link="%(Filename)%(Extension)" />
     <Content Include="recognize_voice.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="install_gpu.bat;install_gpu.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Resource Include="assets\app_icon.ico" />
     <Compile Remove="tests\**\*.cs" />
   </ItemGroup>

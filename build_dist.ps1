@@ -116,7 +116,7 @@ try {
         & dotnet publish (Join-Path $projectRoot 'AudioCutter.csproj') -c Release --self-contained false -o $stagePath -p:NuGetAudit=false
     }
     if ($LASTEXITCODE -ne 0) { throw 'Release publish failed; the existing DIST folder was not changed.' }
-    $required = @('AudioCutter.exe', 'ffmpeg.exe', 'ffprobe.exe', 'recognize_voice.py')
+    $required = @('AudioCutter.exe', 'ffmpeg.exe', 'ffprobe.exe', 'recognize_voice.py', 'install_gpu.bat', 'install_gpu.ps1')
     if (-not $Full) { $required += @('AudioCutter.dll', 'AudioCutter.runtimeconfig.json') }
     foreach ($name in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stagePath $name) -PathType Leaf)) { throw "Publish is missing $name; DIST was not changed." }

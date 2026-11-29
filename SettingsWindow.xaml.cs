@@ -27,6 +27,8 @@ public partial class SettingsWindow : Window
         FolderBox.Text = Result.SaveFolder;
         DefaultPause.Text = Result.DefaultPause;
         AddTags.IsChecked = Result.AddTags;
+        AddCoverArt.IsChecked = Result.AddCoverArt;
+        RecognitionDevice.SelectedIndex = Result.RecognitionDevice == "cpu" ? 1 : Result.RecognitionDevice == "cuda" ? 2 : 0;
         DefaultArtist.Text = Result.DefaultArtist;
         DefaultAlbum.Text = Result.DefaultAlbum;
     }
@@ -54,6 +56,8 @@ public partial class SettingsWindow : Window
         Result.SaveFolder = FolderBox.Text.Trim();
         Result.DefaultPause = string.IsNullOrWhiteSpace(DefaultPause.Text) ? "auto" : DefaultPause.Text.Trim();
         Result.AddTags = AddTags.IsChecked == true;
+        Result.AddCoverArt = AddCoverArt.IsChecked == true;
+        Result.RecognitionDevice = (RecognitionDevice.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag?.ToString() ?? "auto";
         Result.DefaultArtist = DefaultArtist.Text.Trim();
         Result.DefaultAlbum = DefaultAlbum.Text.Trim();
         DialogResult = true;

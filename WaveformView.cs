@@ -53,6 +53,8 @@ public sealed class WaveformView : FrameworkElement
     public event Action<CutClip>? ClipPlayRequested;
     public event Action<CutClip>? ClipSaveRequested;
     public event Action<CutClip>? ClipRemoveRequested;
+    public event Action<CutClip>? ClipVideoSaveRequested;
+    public bool CanSaveVideo { get; set; }
 
     public void Zoom(double factor, double anchor = .5)
     {
@@ -274,11 +276,13 @@ public sealed class WaveformView : FrameworkElement
         var menu = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.MousePoint };
         var play = new MenuItem { Header = "Play fragment" };
         var save = new MenuItem { Header = "Save as…" };
+        var video = new MenuItem { Header = "Save as video…", IsEnabled = CanSaveVideo };
         var remove = new MenuItem { Header = "Remove frame" };
         play.Click += (_, _) => ClipPlayRequested?.Invoke(clip);
         save.Click += (_, _) => ClipSaveRequested?.Invoke(clip);
+        video.Click += (_, _) => ClipVideoSaveRequested?.Invoke(clip);
         remove.Click += (_, _) => ClipRemoveRequested?.Invoke(clip);
-        menu.Items.Add(play); menu.Items.Add(save); menu.Items.Add(remove);
+        menu.Items.Add(play); menu.Items.Add(save); menu.Items.Add(video); menu.Items.Add(remove);
         menu.IsOpen = true;
         e.Handled = true;
     }

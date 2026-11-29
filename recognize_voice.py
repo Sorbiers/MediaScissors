@@ -7,6 +7,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
+active_device = "cpu"
 
 def filename_text(text, transliterate=True):
     if not transliterate:
@@ -26,10 +27,20 @@ def filename_text(text, transliterate=True):
 
 
 def main():
+    global active_device
+    import ctranslate2
     from faster_whisper import WhisperModel
 
     request = json.load(sys.stdin)
-    model = WhisperModel(request.get("model", "small"), device="cpu", compute_type="int8")
+    requested = request.get("device", "auto")
+    try:
+        cuda_available = ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        cuda_available = False
+    active_device = "cuda" if requested == "cuda" or (requested == "auto" and cuda_available) else "cpu"
+    if active_device == "cuda":
+        print("AUDIOCUTTER_GPU_ATTEMPT", file=sys.stderr, flush=True)
+    model = WhisperModel(request.get("model", "small"), device=active_device, compute_type="int8_float16" if active_device == "cuda" else "int8")
     language = None if request["language"] == "auto" else request["language"]
     if language is None:
         _, info = model.transcribe(request["input"], language=None, beam_size=1, vad_filter=False)
@@ -46,12 +57,12 @@ def main():
                                           condition_on_previous_text=False)
             text = " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
             results.append({"text": text, "name": filename_text(text, request.get("transliterate", True))})
-    json.dump({"language": language, "results": results}, sys.stdout, ensure_ascii=False)
+    json.dump({"language": language, "results": results, "device": active_device}, sys.stdout, ensure_ascii=False)
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print(str(exc), file=sys.stderr)
+        print(("AUDIOCUTTER_GPU_ERROR: " if active_device == "cuda" else "") + str(exc), file=sys.stderr)
         sys.exit(1)
