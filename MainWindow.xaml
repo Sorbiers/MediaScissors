@@ -1,0 +1,117 @@
+<Window x:Class="AudioCutter.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:AudioCutter"
+        Title="Audio Cutter" Icon="assets/app_icon.ico" Width="1180" Height="850" MinWidth="900" MinHeight="700"
+        Background="{StaticResource AppBackground}" Foreground="#EDF4F4" FontFamily="Segoe UI" PreviewKeyDown="Window_PreviewKeyDown"
+        AllowDrop="True" PreviewDragOver="Window_DragOver" PreviewDrop="Window_Drop">
+  <Grid Margin="26">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <Grid Grid.Row="0" Margin="0,0,0,20">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock Text="AUDIO CUTTER" FontSize="22" FontWeight="SemiBold" />
+        <TextBlock x:Name="FileLabel" Text="Drop an MP3 or MP4 here, or load a file" Foreground="{StaticResource MutedText}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="SourceBitrateLabel" Text="Source audio bitrate: —" Foreground="{StaticResource MutedText}" Margin="0,3,0,0" />
+      </StackPanel>
+      <Button x:Name="LoadFileButton" Grid.Column="1" Content="Load file" Click="LoadFile_Click" Background="#175D57" BorderBrush="#55D6BE" />
+    </Grid>
+
+    <Border Grid.Row="1" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,16">
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <Grid Column="0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <StackPanel>
+            <TextBlock Text="WAVEFORM" Foreground="{StaticResource MutedText}" FontWeight="SemiBold" FontSize="11" />
+            <local:WaveformView x:Name="Waveform" Height="190" Margin="0,9,0,0" SelectionChanged="Waveform_SelectionChanged" />
+          </StackPanel>
+          <TextBlock x:Name="DurationLabel" Grid.Column="1" Text="00:00" Foreground="{StaticResource MutedText}" VerticalAlignment="Top" />
+        </Grid>
+        <Grid Grid.Row="1" Margin="0,10,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <TextBlock x:Name="SelectionTimeLabel" Text="00:00.000 – 00:00.000" FontFamily="Consolas" Foreground="#C7D6D6" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="Drag a colored edge to resize • drag inside to move • select a row for overlapping windows" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="12" />
+          <TextBlock Grid.Column="2" x:Name="SelectionLengthLabel" Text="00:00.000" FontFamily="Consolas" Foreground="{StaticResource Accent}" VerticalAlignment="Center" />
+        </Grid>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="2">
+      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+      <Border Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="15">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="10" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="18" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="8" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <Button x:Name="PlayButton" Content="▶  Play" Click="Play_Click" IsEnabled="False" />
+          <Button x:Name="PlaySelectionButton" Grid.Column="2" Content="▶  Play selected" Click="PlaySelected_Click" IsEnabled="False" />
+          <TextBlock Grid.Column="4" Text="MP3 quality" VerticalAlignment="Center" Foreground="{StaticResource MutedText}" />
+          <ComboBox x:Name="BitrateBox" Grid.Column="6" Width="160" SelectedIndex="1">
+            <ComboBoxItem Content="128 kbps" Tag="128k" /><ComboBoxItem Content="192 kbps" Tag="192k" /><ComboBoxItem Content="256 kbps" Tag="256k" /><ComboBoxItem Content="320 kbps" Tag="320k" />
+            <ComboBoxItem x:Name="SourceBitrateOption" Content="Source bitrate unavailable" IsEnabled="False" />
+          </ComboBox>
+          <CheckBox x:Name="AppendFormatBox" Grid.Column="7" Content="Add bitrate to file name" Margin="18,0,0,0" />
+          <ToggleButton x:Name="MultipleToggle" Grid.Column="8" Content="Multiple" Style="{StaticResource ModeToggleStyle}" Padding="15,8" Checked="MultipleToggle_Changed" Unchecked="MultipleToggle_Changed" />
+        </Grid>
+      </Border>
+
+      <Border x:Name="MultiplePanel" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="15" Margin="0,12,0,0">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <TextBlock Text="CUTTING WINDOWS" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="+ Add" Click="AddClip_Click" Background="#175D57" BorderBrush="#55D6BE" />
+          </Grid>
+          <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="20" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <ComboBox x:Name="LanguageBox" Grid.Column="0" Width="130" Height="34" SelectedIndex="0" ToolTip="Speech recognition language"><ComboBoxItem Content="Auto language" Tag="auto" /><ComboBoxItem Content="English" Tag="en" /><ComboBoxItem Content="Russian" Tag="ru" /><ComboBoxItem Content="French" Tag="fr" /></ComboBox>
+            <CheckBox x:Name="TransliterateBox" Grid.Column="1" Content="Transliterate" IsChecked="True" Margin="12,0,12,0" VerticalAlignment="Center" ToolTip="Uncheck to keep the recognized language's original alphabet in filenames." />
+            <Button Grid.Column="2" Content="Recognize voice" Click="Recognize_Click" ToolTip="Recognize all windows and fill their names" Background="#274452" Height="34" />
+            <TextBlock Grid.Column="4" Text="Pause (s)" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,7,0" />
+            <TextBox x:Name="PauseBox" Grid.Column="5" Text="auto" Width="65" Height="34" ToolTip="Enter auto or a number of seconds from 0.001 to 86400." />
+            <Button Grid.Column="6" Content="Auto split by pause" Click="AutoSplit_Click" Background="#274452" Height="34" Margin="8,0,0,0" />
+          </Grid>
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,0">
+            <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource DarkScrollBarStyle}" /></ScrollViewer.Resources>
+            <ItemsControl x:Name="ClipList">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border BorderBrush="#303944" BorderThickness="0,1,0,0" Padding="0,9" Tag="{Binding}" MouseLeftButtonDown="ClipRow_Click">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="22" /><ColumnDefinition Width="*" /><ColumnDefinition Width="145" /><ColumnDefinition Width="85" /><ColumnDefinition Width="72" /><ColumnDefinition Width="65" /><ColumnDefinition Width="65" /><ColumnDefinition Width="74" /></Grid.ColumnDefinitions>
+                      <Border Width="14" Height="14" CornerRadius="7" Background="{Binding Brush}" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,10,0" />
+                      <TextBlock Grid.Column="2" Text="{Binding RangeText}" Foreground="#C3D0D8" FontFamily="Consolas" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="3" Text="{Binding LengthText}" Foreground="{StaticResource Accent}" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                      <Button Grid.Column="4" Content="Select" Tag="{Binding}" Click="SelectClip_Click" Padding="7,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="5" Content="{Binding PlayLabel}" Tag="{Binding}" Click="PlayClip_Click" Padding="7,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="6" Content="Save" Tag="{Binding}" Click="SaveClip_Click" Padding="9,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="7" Content="Remove" Tag="{Binding}" Click="RemoveClip_Click" Padding="9,5" Margin="8,0,0,0" Background="#3D2830" BorderBrush="#6A3A46" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="3" Margin="0,16,0,0" Background="#151B21" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <TextBlock x:Name="StatusLabel" Text="Ready" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <Button x:Name="RestoreSelectionButton" Content="+ Add frame" Click="AddClip_Click" Margin="0,0,8,0" Visibility="Collapsed" />
+          <Button x:Name="SaveAllButton" Content="Save all" Click="SaveAll_Click" Margin="0,0,8,0" Visibility="Collapsed" IsEnabled="False" />
+          <Button x:Name="SaveSelectedButton" Content="Save selected" Click="SaveSelected_Click" Background="#175D57" BorderBrush="#55D6BE" IsEnabled="False" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

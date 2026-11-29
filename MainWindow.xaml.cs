@@ -1,0 +1,561 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace AudioCutter;
+
+public partial class MainWindow : Window
+{
+    private static readonly Color[] ClipColors =
+    [
+        Color.FromRgb(85, 214, 190), Color.FromRgb(255, 170, 89), Color.FromRgb(136, 157, 255),
+        Color.FromRgb(243, 115, 157), Color.FromRgb(180, 220, 96), Color.FromRgb(196, 136, 255),
+    ];
+
+    private readonly ObservableCollection<CutClip> _clips = [];
+    private readonly MediaPlayer _player = new();
+    private readonly DispatcherTimer _playbackTimer;
+    private string? _sourceFile;
+    private double _duration;
+    private int? _sourceSampleRate;
+    private CutClip? _activeClip;
+    private CutClip? _playingClip;
+    private double? _stopAt;
+    private bool _isPlaying;
+    private bool _isBusy;
+    private bool _startupHandled;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ClipList.ItemsSource = _clips;
+        Waveform.ActiveClipChanged += SelectClip;
+        _playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
+        _playbackTimer.Tick += PlaybackTimer_Tick;
+        _player.MediaEnded += (_, _) => StopPlayback();
+        _player.MediaFailed += (_, e) => { StopPlayback(); ShowError("Playback failed.\n\n" + e.ErrorException.Message); };
+        Loaded += MainWindow_Loaded;
+        Closing += OnClosing;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_startupHandled) return;
+        _startupHandled = true;
+        var arguments = (Application.Current as App)?.StartupArguments ?? [];
+        if (arguments.Length == 1) await LoadSourceAsync(arguments[0]);
+        else if (arguments.Length > 1) ShowError("Provide one MP3 or MP4 file path. Put paths containing spaces in quotes.");
+    }
+
+    private async void LoadFile_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Open audio or video file",
+            Filter = "Audio and video (*.mp3;*.mp4)|*.mp3;*.mp4|MP3 audio (*.mp3)|*.mp3|MP4 video (*.mp4)|*.mp4",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        await LoadSourceAsync(dialog.FileName);
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Effects = !_isBusy && GetDroppedFile(e.Data) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Handled = true;
+        if (_isBusy) return;
+        var file = GetDroppedFile(e.Data);
+        if (file is null) { StatusLabel.Text = "Drop one MP3 or MP4 file."; return; }
+        await LoadSourceAsync(file);
+    }
+
+    private static string? GetDroppedFile(IDataObject data)
+    {
+        if (!data.GetDataPresent(DataFormats.FileDrop) || data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } files)
+            return null;
+        return IsSupportedSource(files[0]) && File.Exists(files[0]) ? files[0] : null;
+    }
+
+    private static bool IsSupportedSource(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase) || extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task LoadSourceAsync(string path)
+    {
+        if (_isBusy) return;
+        try { path = Path.GetFullPath(path); }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            ShowError("Invalid file path: " + exception.Message);
+            return;
+        }
+        if (!IsSupportedSource(path) || !File.Exists(path))
+        {
+            ShowError("Select an existing MP3 or MP4 file.\n\n" + path);
+            return;
+        }
+        if (!AudioTools.IsFfmpegAvailable(out var message)) { ShowError(message); return; }
+
+        try
+        {
+            StopPlayback();
+            SetBusy(true, "Reading audio and drawing waveform…");
+            var durationTask = AudioTools.GetDurationAsync(path);
+            var peaksTask = AudioTools.ReadPeaksAsync(path);
+            var bitrateTask = AudioTools.GetAudioBitrateAsync(path);
+            var sampleRateTask = AudioTools.GetAudioSampleRateAsync(path);
+            await Task.WhenAll(durationTask, peaksTask, bitrateTask, sampleRateTask);
+
+            _sourceFile = path;
+            _duration = durationTask.Result;
+            _sourceSampleRate = sampleRateTask.Result;
+            FileLabel.Text = path;
+            SourceBitrateLabel.Text = bitrateTask.Result is long bitrate
+                ? $"Source audio bitrate: {bitrate / 1000.0:0.#} kbps"
+                : "Source audio bitrate: unavailable";
+            ConfigureSourceBitrate(bitrateTask.Result);
+            DurationLabel.Text = TimeFormat.Short(_duration);
+            Waveform.Duration = _duration;
+            Waveform.SetPeaks(peaksTask.Result);
+            _player.Open(new Uri(_sourceFile));
+
+            _clips.Clear();
+            var clip = NewClip(Path.GetFileNameWithoutExtension(_sourceFile), 0, _duration);
+            _clips.Add(clip);
+            SelectClip(clip);
+            MultipleToggle.IsChecked = false;
+            RefreshWaveform();
+            StatusLabel.Text = "Ready. Drag the highlighted window on the waveform to choose the fragment.";
+        }
+        catch (Exception exception)
+        {
+            ShowError("The file could not be opened.\n\n" + exception.Message);
+        }
+        finally { SetBusy(false); }
+    }
+
+    private void Play_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourceFile is null) return;
+        if (_isPlaying) { StopPlayback(resetPosition: true); return; }
+        StartPlayback(0, null);
+    }
+
+    private void PlaySelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeClip is null) return;
+        PlayOrStopClip(_activeClip);
+    }
+
+    private void StartPlayback(double start, double? stopAt, CutClip? clip = null)
+    {
+        if (_sourceFile is null) return;
+        if (_playingClip is not null) _playingClip.IsPlaying = false;
+        _playingClip = clip;
+        if (_playingClip is not null) _playingClip.IsPlaying = true;
+        _stopAt = stopAt;
+        _player.Position = TimeSpan.FromSeconds(start);
+        _player.Play();
+        _isPlaying = true;
+        PlayButton.Content = "■  Stop";
+        UpdateSelectedPlaybackButton();
+        _playbackTimer.Start();
+        Waveform.SetPlaybackPosition(start);
+        StatusLabel.Text = stopAt is null ? "Playing…" : "Playing selected fragment…";
+    }
+
+    private void PlaybackTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_isPlaying) return;
+        var position = _player.Position.TotalSeconds;
+        Waveform.SetPlaybackPosition(position);
+        if (_stopAt is not null && position >= _stopAt.Value)
+        {
+            _player.Position = TimeSpan.FromSeconds(_stopAt.Value);
+            StopPlayback();
+        }
+    }
+
+    private void StopPlayback(bool resetPosition = false)
+    {
+        if (resetPosition)
+        {
+            _player.Stop();
+            Waveform.SetPlaybackPosition(0);
+        }
+        else _player.Pause();
+        _isPlaying = false;
+        if (_playingClip is not null) _playingClip.IsPlaying = false;
+        _playingClip = null;
+        PlayButton.Content = "▶  Play";
+        UpdateSelectedPlaybackButton();
+        _stopAt = null;
+        _playbackTimer.Stop();
+        if (_sourceFile is not null && !_isBusy) StatusLabel.Text = "Ready";
+    }
+
+    private void Waveform_SelectionChanged(object? sender, EventArgs e)
+    {
+        UpdateSelectionText();
+    }
+
+    private void MultipleToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        var multiple = MultipleToggle.IsChecked == true;
+        MultiplePanel.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
+        if (SaveAllButton is not null) SaveAllButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
+        if (!multiple && _clips.Count == 0 && _sourceFile is not null)
+        {
+            var clip = NewClip(Path.GetFileNameWithoutExtension(_sourceFile), 0, _duration);
+            _clips.Add(clip);
+            SelectClip(clip);
+        }
+        RefreshWaveform();
+    }
+
+    private void AddClip_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourceFile is null) return;
+        var span = _clips.Count == 0 && MultipleToggle.IsChecked != true ? _duration : Math.Min(5, _duration);
+        var start = _activeClip is null ? 0 : Math.Min(_activeClip.End, Math.Max(0, _duration - span));
+        var clip = NewClip($"{Path.GetFileNameWithoutExtension(_sourceFile)}_{_clips.Count + 1:00}", start, Math.Min(_duration, start + span));
+        _clips.Add(clip);
+        SelectClip(clip);
+        RefreshWaveform();
+        StatusLabel.Text = "Added a cutting window. Drag it in the waveform to position it.";
+    }
+
+    private async void AutoSplit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourceFile is null) return;
+        var input = PauseBox.Text.Trim();
+        double? pause = null;
+        if (!string.IsNullOrEmpty(input) && !input.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            if ((!double.TryParse(input, NumberStyles.Float, CultureInfo.CurrentCulture, out var parsed) &&
+                 !double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) ||
+                !double.IsFinite(parsed) || parsed < .001 || parsed > 86400)
+            {
+                MessageBox.Show(this, "Enter auto or a pause length from 0.001 to 86400 seconds, for example 0.45.", "Invalid pause length", MessageBoxButton.OK, MessageBoxImage.Warning);
+                PauseBox.Focus();
+                PauseBox.SelectAll();
+                return;
+            }
+            pause = parsed;
+        }
+        try
+        {
+            StopPlayback();
+            SetBusy(true, "Detecting pauses and creating cutting windows…");
+            var ranges = await AudioTools.FindPauseSplitsAsync(_sourceFile, _duration, pause);
+            if (ranges.Count == 0)
+            {
+                StatusLabel.Text = "No non-silent fragments were detected. Try making cuts manually.";
+                return;
+            }
+            _clips.Clear();
+            var stem = Path.GetFileNameWithoutExtension(_sourceFile);
+            foreach (var (range, index) in ranges.Select((range, index) => (range, index + 1)))
+                _clips.Add(NewClip($"{stem}_{index:000}", range.Start, range.End));
+            SelectClip(_clips[0]);
+            RefreshWaveform();
+            var pauseDescription = pause is null ? "automatic pause" : $"{pause.Value.ToString("0.################", CultureInfo.CurrentCulture)}-second pause";
+            StatusLabel.Text = $"Created {_clips.Count} fragment{(_clips.Count == 1 ? string.Empty : "s")} using {pauseDescription}.";
+        }
+        catch (Exception exception) { ShowError("Could not split by pauses.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
+    }
+
+    private void ClipRow_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (((FrameworkElement)sender).Tag is CutClip clip) SelectClip(clip);
+    }
+
+    private void PlayClip_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not CutClip clip) return;
+        SelectClip(clip);
+        PlayOrStopClip(clip);
+    }
+
+    private void PlayOrStopClip(CutClip clip)
+    {
+        if (_isPlaying && _playingClip == clip) StopPlayback();
+        else StartPlayback(clip.Start, clip.End, clip);
+    }
+
+    private async void Recognize_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourceFile is null || _clips.Count == 0) return;
+        var clips = _clips.ToArray();
+        var ranges = clips.Select(clip => new VoiceRecognition.Range(clip.Start, clip.End)).ToArray();
+        var language = (LanguageBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
+        var transliterate = TransliterateBox.IsChecked == true;
+        try
+        {
+            StopPlayback();
+            SetBusy(true, "Recognizing voice… The first run may download the speech model.");
+            var result = await VoiceRecognition.RecognizeAsync(_sourceFile, language, ranges, transliterate);
+            if (result.Results.Length != clips.Length) throw new InvalidOperationException("Speech recognition returned an unexpected number of results.");
+            var recognized = 0;
+            for (var i = 0; i < clips.Length; i++)
+            {
+                if (string.IsNullOrWhiteSpace(result.Results[i].Name)) continue;
+                clips[i].Name = $"{i + 1:000}_{result.Results[i].Name}";
+                recognized++;
+            }
+            StatusLabel.Text = $"Recognized {recognized} of {clips.Length} windows ({result.Language}); unrecognized names were kept.";
+        }
+        catch (Exception exception) { ShowError("Could not recognize voice.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
+    }
+
+    private async void SaveSelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeClip is not null) await SaveClipAsync(_activeClip);
+    }
+
+    private async void SaveClip_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not CutClip clip) return;
+        SelectClip(clip);
+        await SaveClipAsync(clip);
+    }
+
+    private void RemoveClip_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not CutClip clip) return;
+        RemoveClip(clip);
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!CanDeleteFrame(e.Key, e.IsRepeat, Keyboard.Modifiers, _isBusy,
+            _activeClip, Keyboard.FocusedElement)) return;
+        RemoveClip(_activeClip!);
+        e.Handled = true;
+    }
+
+    private static bool CanDeleteFrame(Key key, bool isRepeat, ModifierKeys modifiers, bool busy,
+        CutClip? active, IInputElement? focused) =>
+        key == Key.Delete && !isRepeat && modifiers == ModifierKeys.None && !busy && active is not null &&
+        focused is not TextBoxBase && focused is not PasswordBox;
+
+    private void RemoveClip(CutClip clip)
+    {
+        var index = _clips.IndexOf(clip);
+        if (index < 0) return;
+        if (_playingClip == clip) StopPlayback();
+        _clips.RemoveAt(index);
+        if (_activeClip == clip) SelectClip(_clips.Count == 0 ? null : _clips[Math.Min(index, _clips.Count - 1)]);
+        RefreshWaveform();
+        StatusLabel.Text = "Cutting window removed.";
+    }
+
+    private async void SaveAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourceFile is null || _clips.Count == 0 || _isBusy) return;
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Choose a folder for all MP3 fragments",
+            InitialDirectory = Path.GetDirectoryName(_sourceFile),
+            Multiselect = false,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        var quality = SelectedBitrate();
+        var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
+        var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
+        var items = _clips.Select(clip => new BatchExport.Item(OutputName(clip.Name, quality), clip.Start, clip.End)).ToArray();
+        try
+        {
+            SetBusy(true, "Saving fragments…");
+            var saved = await BatchExport.SaveAsync(_sourceFile, dialog.FolderName, items, quality, sampleRate,
+                (current, total, name) => StatusLabel.Text = $"Saving {current} of {total}: {name}…");
+            StatusLabel.Text = $"Saved {saved.Count} MP3 files in {dialog.FolderName}";
+        }
+        catch (BatchExport.BatchExportException exception)
+        {
+            ShowError($"Saved {exception.SavedCount} of {items.Length} files before an error. Remaining files were not saved. A partial file may remain.\n\n{exception.Message}");
+        }
+        catch (Exception exception) { ShowError("Could not save all fragments.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
+    }
+
+    private async Task SaveClipAsync(CutClip clip)
+    {
+        if (_sourceFile is null) return;
+        var quality = SelectedBitrate();
+        var fileName = OutputName(clip.Name, quality);
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save MP3 fragment",
+            Filter = "MP3 audio (*.mp3)|*.mp3",
+            DefaultExt = ".mp3",
+            AddExtension = true,
+            FileName = fileName,
+            InitialDirectory = Path.GetDirectoryName(_sourceFile),
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(_sourceFile), StringComparison.OrdinalIgnoreCase))
+        {
+            ShowError("Choose a different file name so the source file is preserved.");
+            return;
+        }
+        try
+        {
+            SetBusy(true, $"Saving {Path.GetFileName(dialog.FileName)}…");
+            var kbps = int.Parse(quality[..^1], System.Globalization.CultureInfo.InvariantCulture);
+            var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
+            await AudioTools.ExportMp3Async(_sourceFile, dialog.FileName, clip.Start, clip.End, quality, sampleRate);
+            StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (Exception exception) { ShowError("Could not save the MP3 file.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
+    }
+
+    private void SelectClip(CutClip? clip)
+    {
+        _activeClip = clip;
+        Waveform.SetActiveClip(clip);
+        UpdateSelectedPlaybackButton();
+        UpdateSelectionText();
+    }
+
+    private void UpdateSelectedPlaybackButton()
+    {
+        PlaySelectionButton.Content = _isPlaying && _playingClip is not null && _playingClip == _activeClip
+            ? "■  Stop selected" : "▶  Play selected";
+    }
+
+    private void SelectClip_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is CutClip clip) SelectClip(clip);
+    }
+
+    private void RefreshWaveform()
+    {
+        Waveform.SetClips(_clips, _activeClip);
+        UpdateSelectionText();
+    }
+
+    private void UpdateSelectionText()
+    {
+        if (SaveAllButton is not null) SaveAllButton.IsEnabled = !_isBusy && _sourceFile is not null && _clips.Count > 0;
+        if (RestoreSelectionButton is not null)
+        {
+            RestoreSelectionButton.Visibility = _sourceFile is not null && _clips.Count == 0 && MultipleToggle.IsChecked != true
+                ? Visibility.Visible : Visibility.Collapsed;
+            RestoreSelectionButton.IsEnabled = !_isBusy;
+        }
+        if (_activeClip is null)
+        {
+            SelectionTimeLabel.Text = "No cutting window";
+            SelectionLengthLabel.Text = string.Empty;
+            SaveSelectedButton.IsEnabled = false;
+            PlaySelectionButton.IsEnabled = false;
+        }
+        else
+        {
+            SelectionTimeLabel.Text = $"{TimeFormat.Short(_activeClip.Start)} – {TimeFormat.Short(_activeClip.End)}";
+            SelectionLengthLabel.Text = TimeFormat.Short(_activeClip.Length);
+            SaveSelectedButton.IsEnabled = !_isBusy;
+            PlaySelectionButton.IsEnabled = !_isBusy;
+        }
+    }
+
+    private CutClip NewClip(string name, double start, double end)
+    {
+        var color = ClipColors[_clips.Count % ClipColors.Length];
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return new CutClip(name, start, Math.Max(start + .001, end), brush);
+    }
+
+    private void ConfigureSourceBitrate(long? bitrate)
+    {
+        if (bitrate is null)
+        {
+            if (BitrateBox.SelectedItem == SourceBitrateOption) BitrateBox.SelectedIndex = 1;
+            SourceBitrateOption.IsEnabled = false;
+            SourceBitrateOption.Content = "Source bitrate unavailable";
+            SourceBitrateOption.Tag = null;
+            SourceBitrateOption.ToolTip = "The source audio stream does not report a bitrate.";
+            return;
+        }
+        var target = AudioTools.NearestMp3Bitrate(bitrate.Value);
+        SourceBitrateOption.IsEnabled = true;
+        SourceBitrateOption.Content = $"Source → {target} kbps";
+        SourceBitrateOption.Tag = $"{target}k";
+        SourceBitrateOption.ToolTip = $"Source: {bitrate.Value / 1000.0:0.#} kbps. MP3 export uses the nearest supported constant bitrate ({target} kbps).";
+    }
+
+    private string SelectedBitrate() => (BitrateBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "192k";
+
+    private string OutputName(string requestedName, string bitrate)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = string.Concat(requestedName.Select(c => invalid.Contains(c) ? '_' : c)).Trim().TrimEnd('.', ' ');
+        if (clean.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) clean = clean[..^4].TrimEnd('.', ' ');
+        if (string.IsNullOrWhiteSpace(clean)) clean = "audio_fragment";
+        var device = clean.Split('.')[0];
+        if (device.Equals("CON", StringComparison.OrdinalIgnoreCase) || device.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+            device.Equals("AUX", StringComparison.OrdinalIgnoreCase) || device.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+            (device.Length == 4 && (device.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || device.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) && device[3] is >= '1' and <= '9'))
+            clean = "_" + clean;
+        if (AppendFormatBox.IsChecked == true) clean += "_" + bitrate;
+        return clean + ".mp3";
+    }
+
+    private void SetBusy(bool busy, string? status = null)
+    {
+        _isBusy = busy;
+        LoadButtonState(!busy);
+        if (status is not null) StatusLabel.Text = status;
+    }
+
+    private void LoadButtonState(bool enabled)
+    {
+        LoadFileButton.IsEnabled = enabled;
+        PlayButton.IsEnabled = enabled && _sourceFile is not null;
+        MultipleToggle.IsEnabled = enabled;
+        SaveSelectedButton.IsEnabled = enabled && _activeClip is not null;
+        SaveAllButton.IsEnabled = enabled && _sourceFile is not null && _clips.Count > 0;
+        RestoreSelectionButton.IsEnabled = enabled && _sourceFile is not null;
+        PlaySelectionButton.IsEnabled = enabled && _activeClip is not null;
+        BitrateBox.IsEnabled = enabled;
+        AppendFormatBox.IsEnabled = enabled;
+        MultiplePanel.IsEnabled = enabled && _sourceFile is not null;
+        Waveform.IsEnabled = enabled;
+    }
+
+    private void ShowError(string message)
+    {
+        StatusLabel.Text = "An error occurred.";
+        MessageBox.Show(this, message, "Audio Cutter", MessageBoxButton.OK, MessageBoxImage.Error);
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        _playbackTimer.Stop();
+        _player.Close();
+    }
+}

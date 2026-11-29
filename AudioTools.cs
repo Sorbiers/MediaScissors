@@ -1,0 +1,255 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Text.Json;
+
+namespace AudioCutter;
+
+public static class AudioTools
+{
+    private static readonly Regex SilenceRegex = new(@"silence_(start|end):\s*(-?\d+(?:\.\d+)?)", RegexOptions.Compiled);
+
+    public static bool IsFfmpegAvailable(out string message)
+    {
+        var ffmpeg = ResolveTool("ffmpeg");
+        var ffprobe = ResolveTool("ffprobe");
+        if (ffmpeg is null || ffprobe is null)
+        {
+            message = "FFmpeg and FFprobe are required. Install a working FFmpeg build or place ffmpeg.exe and ffprobe.exe next to AudioCutter.exe.";
+            return false;
+        }
+        try
+        {
+            VerifyTool(ffmpeg);
+            VerifyTool(ffprobe);
+            message = string.Empty;
+            return true;
+        }
+        catch (Exception exception)
+        {
+            message = "FFmpeg was found but could not run. Replace it with a working FFmpeg build, or place working ffmpeg.exe and ffprobe.exe next to AudioCutter.exe.\n\n" + exception.Message;
+            return false;
+        }
+    }
+
+    public static async Task<double> GetDurationAsync(string input)
+    {
+        var output = await RunTextAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", input]);
+        if (!double.TryParse(output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var duration) || !double.IsFinite(duration) || duration <= 0)
+            throw new InvalidOperationException("Could not determine the audio duration.");
+        return duration;
+    }
+
+    public static async Task<long?> GetAudioBitrateAsync(string input)
+    {
+        var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=bit_rate", "-of", "json", input]);
+        using var json = JsonDocument.Parse(output);
+        if (json.RootElement.TryGetProperty("streams", out var streams) && streams.GetArrayLength() > 0 &&
+            streams[0].TryGetProperty("bit_rate", out var value) &&
+            long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var bitrate) && bitrate > 0)
+            return bitrate;
+        return null;
+    }
+
+    public static int NearestMp3Bitrate(long bitrate)
+    {
+        int[] rates = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320];
+        return rates.MinBy(rate => Math.Abs(bitrate - (long)rate * 1000));
+    }
+
+    public static async Task<int?> GetAudioSampleRateAsync(string input)
+    {
+        var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "json", input]);
+        using var json = JsonDocument.Parse(output);
+        if (json.RootElement.TryGetProperty("streams", out var streams) && streams.GetArrayLength() > 0 &&
+            streams[0].TryGetProperty("sample_rate", out var value) && int.TryParse(value.ToString(), out var rate) && rate > 0)
+            return rate;
+        return null;
+    }
+
+    public static int? Mp3SampleRateOverride(int bitrateKbps, int? sourceSampleRate)
+    {
+        // Low-rate MPEG-2 and high-rate MPEG-1 use different bitrate tables.
+        if ((bitrateKbps < 32 || bitrateKbps == 144) && (sourceSampleRate is null || sourceSampleRate >= 32000)) return 24000;
+        if (bitrateKbps > 160 && (sourceSampleRate is null || sourceSampleRate < 32000)) return 44100;
+        return null;
+    }
+
+    public static async Task<float[]> ReadPeaksAsync(string input, int peakCount = 2400)
+    {
+        var bytes = await RunBinaryAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", input, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"]);
+        if (bytes.Length < 2) throw new InvalidOperationException("No audio stream was found in this file.");
+        var samples = bytes.Length / 2;
+        var peaks = new float[Math.Min(peakCount, Math.Max(1, samples))];
+        for (var i = 0; i < peaks.Length; i++)
+        {
+            var first = (int)((long)i * samples / peaks.Length);
+            var last = Math.Max(first + 1, (int)((long)(i + 1) * samples / peaks.Length));
+            var max = 0f;
+            for (var sample = first; sample < last && sample < samples; sample++)
+            {
+                var value = Math.Abs((int)BitConverter.ToInt16(bytes, sample * 2)) / 32768f;
+                if (value > max) max = value;
+            }
+            peaks[i] = MathF.Pow(max, .48f);
+        }
+        return peaks;
+    }
+
+    public static async Task<IReadOnlyList<(double Start, double End)>> FindPauseSplitsAsync(string input, double duration, double? pauseSeconds = null)
+    {
+        if (pauseSeconds is not null && (!double.IsFinite(pauseSeconds.Value) || pauseSeconds.Value < .001 || pauseSeconds.Value > 86400))
+            throw new ArgumentOutOfRangeException(nameof(pauseSeconds), "Pause must be between 0.001 and 86400 seconds.");
+        // Auto mode detects short pauses first; a specified duration is passed directly to silencedetect.
+        var detectionDuration = (pauseSeconds ?? .15).ToString("0.################", CultureInfo.InvariantCulture);
+        var log = await RunTextAsync("ffmpeg", ["-hide_banner", "-nostdin", "-i", input, "-af", $"silencedetect=noise=-35dB:d={detectionDuration}", "-f", "null", "-"]);
+        var silent = new List<(double Start, double End)>();
+        double? start = null;
+        foreach (Match match in SilenceRegex.Matches(log))
+        {
+            var value = Math.Clamp(double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture), 0, duration);
+            if (match.Groups[1].Value == "start") start = value;
+            else if (start is not null) { silent.Add((start.Value, value)); start = null; }
+        }
+        if (start is not null) silent.Add((start.Value, duration));
+        var threshold = pauseSeconds ?? AutoPause(silent.Where(g => g.Start > 0 && g.End < duration).Select(g => g.End - g.Start));
+        var clips = new List<(double Start, double End)>();
+        const double padding = .1;
+        var cursor = 0d;
+        foreach (var pause in silent.Where(g => g.End - g.Start + 0.000001 >= threshold))
+        {
+            if (pause.Start > cursor + .001)
+                clips.Add((Math.Max(0, cursor - padding), Math.Min(duration, pause.Start + padding)));
+            cursor = Math.Max(cursor, pause.End);
+        }
+        if (cursor < duration - .001) clips.Add((Math.Max(0, cursor - padding), duration));
+        for (var i = 1; i < clips.Count; i++)
+        {
+            if (clips[i - 1].End > clips[i].Start)
+            {
+                var middle = (clips[i - 1].End + clips[i].Start) / 2;
+                clips[i - 1] = (clips[i - 1].Start, middle);
+                clips[i] = (middle, clips[i].End);
+            }
+        }
+        return clips;
+    }
+
+    public static async Task ExportMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate = null, bool overwrite = true)
+    {
+        if (overwrite)
+        {
+            await EncodeMp3Async(input, output, start, end, bitrate, sampleRate);
+            return;
+        }
+
+        if (Path.Exists(output)) throw new IOException($"The destination already exists: {output}");
+        var directory = Path.GetDirectoryName(Path.GetFullPath(output))!;
+        var temporary = Path.Combine(directory, $".audio-cutter-{Guid.NewGuid():N}.mp3");
+        using (new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        var ownsTemporary = true;
+        try
+        {
+            await EncodeMp3Async(input, temporary, start, end, bitrate, sampleRate);
+            File.Move(temporary, output, overwrite: false);
+            ownsTemporary = false;
+        }
+        finally
+        {
+            if (ownsTemporary) { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        }
+    }
+
+    private static async Task EncodeMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate)
+    {
+        var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.###", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.###", CultureInfo.InvariantCulture), "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", bitrate };
+        if (sampleRate is not null) { arguments.Add("-ar"); arguments.Add(sampleRate.Value.ToString(CultureInfo.InvariantCulture)); }
+        arguments.Add(output);
+        await RunTextAsync("ffmpeg", arguments);
+    }
+
+    private static double AutoPause(IEnumerable<double> gaps)
+    {
+        var values = gaps.Where(g => g is >= .15 and <= 3).OrderBy(g => g).ToArray();
+        if (values.Length < 3) return .45;
+        var candidates = values.Zip(values.Skip(1), (a, b) => (Ratio: b / a, A: a, B: b))
+            .Where(x => x.B - x.A >= .12 && x.A <= 1 && x.B >= .3).ToArray();
+        if (candidates.Length == 0) return .45;
+        var choice = candidates.MaxBy(x => x.Ratio);
+        return choice.Ratio < 1.8
+            ? Math.Clamp(values[values.Length / 2], .25, .8)
+            : Math.Clamp(Math.Sqrt(choice.A * choice.B), .2, 1);
+    }
+
+    private static async Task<string> RunTextAsync(string tool, IEnumerable<string> arguments)
+    {
+        var process = Start(tool, arguments, redirectOutput: true);
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(output, error);
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new InvalidOperationException(CompactError(await error));
+        return (await output) + "\n" + (await error);
+    }
+
+    private static async Task<byte[]> RunBinaryAsync(string tool, IEnumerable<string> arguments)
+    {
+        var process = Start(tool, arguments, redirectOutput: true);
+        using var stream = new MemoryStream();
+        var copy = process.StandardOutput.BaseStream.CopyToAsync(stream);
+        var errors = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(copy, errors);
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new InvalidOperationException(CompactError(await errors));
+        return stream.ToArray();
+    }
+
+    private static Process Start(string tool, IEnumerable<string> arguments, bool redirectOutput)
+    {
+        var path = ResolveTool(tool) ?? throw new InvalidOperationException($"{tool}.exe was not found. Install FFmpeg or put it next to the app.");
+        var info = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = redirectOutput };
+        foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        return Process.Start(info) ?? throw new InvalidOperationException($"Could not start {tool}.exe.");
+    }
+
+    private static string? ResolveTool(string tool)
+    {
+        var local = Path.Combine(AppContext.BaseDirectory, tool + ".exe");
+        if (File.Exists(local)) return local;
+        try
+        {
+            var info = new ProcessStartInfo("where.exe", tool + ".exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            using var where = Process.Start(info);
+            var result = where?.StandardOutput.ReadLine();
+            where?.WaitForExit();
+            return string.IsNullOrWhiteSpace(result) ? null : result.Trim();
+        }
+        catch { return null; }
+    }
+
+    private static void VerifyTool(string path)
+    {
+        using var process = Process.Start(new ProcessStartInfo(path, "-version")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+        }) ?? throw new InvalidOperationException($"Could not start {Path.GetFileName(path)}.");
+        if (!process.WaitForExit(4000))
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* Best-effort cleanup. */ }
+            throw new InvalidOperationException($"{Path.GetFileName(path)} did not respond.");
+        }
+        if (process.ExitCode != 0) throw new InvalidOperationException($"{Path.GetFileName(path)} exited with code {process.ExitCode}.");
+    }
+
+    private static string CompactError(string error)
+    {
+        var text = error.Trim();
+        if (string.IsNullOrWhiteSpace(text)) return "FFmpeg did not complete the operation.";
+        return text.Length > 900 ? text[^900..] : text;
+    }
+}

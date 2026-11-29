@@ -1,0 +1,14 @@
+bin/
+obj/
+build/
+DIST/
+tools/*.exe
+__pycache__/
+*.py[cod]
+tests/**/*.mp3
+tests/**/*.wav
+tests/BusyPreview/
+tests/ScreenshotDemo/
+*.user
+*.suo
+.vs/
