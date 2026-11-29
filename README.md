@@ -23,13 +23,16 @@ Open a file with **Load file**, drop it onto the window, or pass its path as a c
 - **Save all** exports the frames together. The app avoids overwriting existing files when saving to a folder automatically.
 - **Auto split by pause** detects silence and creates frames around speech, retaining approximately 100 ms at clip boundaries. Set **Pause (s)** to `auto` for an estimated threshold or enter a minimum pause in seconds (0.001–86400). Splitting replaces existing frames.
 - **Recognize voice** uses the multilingual Whisper small model to fill frame names. Choose automatic language detection or one of its 99 supported languages. Review the results before saving; frames with no recognized text keep their names.
+- **Edit tags** edits the selected fragment's title, artist, and album. Recognized speech fills the title; changing it also updates the filename used by the naming options or mask.
 - For files containing a ComfyUI prompt graph, the app displays prompt text and model names found in the embedded metadata.
 
-The source audio bitrate is displayed when available. Choose a fixed MP3 bitrate or **Source** to approximate it using the closest supported MP3 constant bitrate. MP4 audio must be encoded to MP3, and MP3 fragments are also re-encoded; encoding can cause some quality loss. A variable-bitrate source is approximated using its reported average bitrate.
+The source audio bitrate is displayed when available. Choose a fixed MP3 bitrate from 32 to 320 kbps or **Source** to approximate it using the closest supported MP3 constant bitrate. Lower bitrates produce smaller files with more quality loss. MP4 audio must be encoded to MP3, and MP3 fragments are also re-encoded. A variable-bitrate source is approximated using its reported average bitrate.
 
 ## Settings
 
 Use the gear button to save preferences for recognition and filenames, the save destination, and the default pause. Settings persist between runs; the last open and save folders are tracked separately during the current session.
+
+MP3 tagging is enabled by default and can be disabled in settings. Set default artist and album there; an explicitly selected recognition language takes precedence over the default album, and each fragment's tag editor can override both. Exports discard metadata and chapters from the source, then write the chosen tags. FFmpeg may add its own encoder identification.
 
 Naming options include keeping the sequence number after recognition, adding language or bitrate, underscores, and transliteration. Transliteration handles common Cyrillic and accented Latin text; characters from unsupported scripts are retained. Alternatively, enable a filename mask. `###` inserts a zero-padded frame number and `%name%`, `%lang%`, and `%bitrate%` insert their corresponding values. The default mask is `###_*%name%_%lang%_*%bitrate%`; the `*` markers before tokens are optional and omitted from the resulting filename. Language is available after recognition.
 

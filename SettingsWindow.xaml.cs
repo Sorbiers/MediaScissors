@@ -26,6 +26,9 @@ public partial class SettingsWindow : Window
         if (AskMode.IsChecked != true && SourceMode.IsChecked != true && FolderMode.IsChecked != true) AskMode.IsChecked = true;
         FolderBox.Text = Result.SaveFolder;
         DefaultPause.Text = Result.DefaultPause;
+        AddTags.IsChecked = Result.AddTags;
+        DefaultArtist.Text = Result.DefaultArtist;
+        DefaultAlbum.Text = Result.DefaultAlbum;
     }
 
     private void Browse_Click(object sender, RoutedEventArgs e)
@@ -50,6 +53,9 @@ public partial class SettingsWindow : Window
         Result.SaveMode = FolderMode.IsChecked == true ? "Folder" : SourceMode.IsChecked == true ? "Source" : "Ask";
         Result.SaveFolder = FolderBox.Text.Trim();
         Result.DefaultPause = string.IsNullOrWhiteSpace(DefaultPause.Text) ? "auto" : DefaultPause.Text.Trim();
+        Result.AddTags = AddTags.IsChecked == true;
+        Result.DefaultArtist = DefaultArtist.Text.Trim();
+        Result.DefaultAlbum = DefaultAlbum.Text.Trim();
         DialogResult = true;
     }
 }

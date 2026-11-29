@@ -4,7 +4,7 @@ namespace AudioCutter;
 
 public static class BatchExport
 {
-    public sealed record Item(string FileName, double Start, double End);
+    public sealed record Item(string FileName, double Start, double End, AudioTools.TrackTags? Tags = null);
 
     public sealed class BatchExportException(int savedCount, string target, Exception innerException)
         : Exception($"Could not save {Path.GetFileName(target)}: {innerException.Message}", innerException)
@@ -31,7 +31,7 @@ public static class BatchExport
             progress?.Invoke(i + 1, items.Count, fileName);
             try
             {
-                await AudioTools.ExportMp3Async(input, target, item.Start, item.End, bitrate, sampleRate, overwrite: false);
+                await AudioTools.ExportMp3Async(input, target, item.Start, item.End, bitrate, sampleRate, overwrite: false, tags: item.Tags);
                 saved.Add(target);
             }
             catch (Exception exception) { throw new BatchExportException(saved.Count, target, exception); }

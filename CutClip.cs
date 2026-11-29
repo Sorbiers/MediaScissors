@@ -21,6 +21,9 @@ public sealed class CutClip : INotifyPropertyChanged
 
     public Brush Brush { get; }
     public string? Language { get; set; }
+    public string? Title { get; set; }
+    public string? Artist { get; set; }
+    public string? Album { get; set; }
     public string Name
     {
         get => _name;

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AudioCutter;
@@ -12,6 +13,9 @@ public sealed class AppSettings
     public bool AddLanguage { get; set; }
     public bool UseUnderscores { get; set; } = true;
     public bool Transliterate { get; set; } = true;
+    public bool AddTags { get; set; } = true;
+    public string DefaultArtist { get; set; } = "";
+    public string DefaultAlbum { get; set; } = "";
     public bool UseMask { get; set; }
     public string FilenameMask { get; set; } = "###_*%name%_%lang%_*%bitrate%";
     public string SaveMode { get; set; } = "Ask";
@@ -64,6 +68,32 @@ public static class SettingsStore
 
 public static class FilenameFormatter
 {
+    public static string FromTitle(string title, bool transliterate, bool underscores)
+    {
+        var map = new Dictionary<char, string>();
+        const string letters = "абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ";
+        string[] values = ["a", "b", "v", "g", "d", "e", "yo", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya", "i", "yi", "ye", "g"];
+        for (int i = 0; i < letters.Length; i++) map[letters[i]] = values[i];
+        var input = transliterate ? title.ToLowerInvariant() : title;
+        if (transliterate) input = string.Concat(input.Select(c => map.TryGetValue(c, out var replacement) ? replacement : c.ToString())).Replace("œ", "oe").Replace("æ", "ae").Normalize(NormalizationForm.FormKD);
+        else input = input.Normalize(NormalizationForm.FormC);
+        var output = new StringBuilder();
+        var pendingSeparator = false;
+        foreach (var character in input)
+        {
+            var category = char.GetUnicodeCategory(character);
+            if (char.IsLetterOrDigit(character) || (!transliterate && category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark))
+            {
+                if (pendingSeparator && output.Length > 0) output.Append(underscores ? '_' : ' ');
+                output.Append(character);
+                pendingSeparator = false;
+            }
+            else if (category is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)) pendingSeparator = true;
+            if (output.Length >= 90) break;
+        }
+        return output.ToString().TrimEnd('_', ' ');
+    }
+
     public static string Format(string name, int number, string? language, string bitrate, AppSettings options)
     {
         if (name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) name = name[..^4];

@@ -356,6 +356,7 @@ public partial class MainWindow : Window
             for (var i = 0; i < clips.Length; i++)
             {
                 if (string.IsNullOrWhiteSpace(result.Results[i].Name)) continue;
+                clips[i].Title = result.Results[i].Text;
                 var phrase = _settings.UseUnderscores ? result.Results[i].Name : result.Results[i].Name.Replace('_', ' ');
                 var separator = _settings.UseUnderscores ? "_" : " ";
                 clips[i].Name = _settings.KeepNumber ? $"{i + 1:000}{separator}{phrase}" : phrase;
@@ -425,7 +426,7 @@ public partial class MainWindow : Window
         var quality = SelectedBitrate();
         var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
         var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
-        var items = _clips.Select((clip, index) => new BatchExport.Item(FilenameFormatter.Format(clip.Name, index + 1, clip.Language, quality, _settings), clip.Start, clip.End)).ToArray();
+        var items = _clips.Select((clip, index) => new BatchExport.Item(FilenameFormatter.Format(clip.Name, index + 1, clip.Language, quality, _settings), clip.Start, clip.End, TagsFor(clip))).ToArray();
         try
         {
             SetBusy(true, "Saving fragments…");
@@ -455,7 +456,7 @@ public partial class MainWindow : Window
             {
                 SetBusy(true, $"Saving {fileName}…");
                 var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
-                var saved = await BatchExport.SaveAsync(_sourceFile, folder, [new BatchExport.Item(fileName, clip.Start, clip.End)], quality, AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate));
+                var saved = await BatchExport.SaveAsync(_sourceFile, folder, [new BatchExport.Item(fileName, clip.Start, clip.End, TagsFor(clip))], quality, AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate));
                 StatusLabel.Text = $"Saved {Path.GetFileName(saved[0])}";
             }
             catch (Exception exception) { ShowError("Could not save the MP3 file.\n\n" + exception.Message); }
@@ -484,7 +485,7 @@ public partial class MainWindow : Window
             SetBusy(true, $"Saving {Path.GetFileName(dialog.FileName)}…");
             var kbps = int.Parse(quality[..^1], System.Globalization.CultureInfo.InvariantCulture);
             var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
-            await AudioTools.ExportMp3Async(_sourceFile, dialog.FileName, clip.Start, clip.End, quality, sampleRate);
+            await AudioTools.ExportMp3Async(_sourceFile, dialog.FileName, clip.Start, clip.End, quality, sampleRate, tags: TagsFor(clip));
             StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}";
         }
         catch (Exception exception) { ShowError("Could not save the MP3 file.\n\n" + exception.Message); }
@@ -518,6 +519,7 @@ public partial class MainWindow : Window
 
     private void UpdateSelectionText()
     {
+        if (EditTagsButton is not null) EditTagsButton.IsEnabled = !_isBusy && _activeClip is not null;
         if (SaveAllButton is not null) SaveAllButton.IsEnabled = !_isBusy && _sourceFile is not null && _clips.Count > 0;
         if (RestoreSelectionButton is not null)
         {
@@ -553,7 +555,7 @@ public partial class MainWindow : Window
     {
         if (bitrate is null)
         {
-            if (BitrateBox.SelectedItem == SourceBitrateOption) BitrateBox.SelectedIndex = 1;
+            if (BitrateBox.SelectedItem == SourceBitrateOption) BitrateBox.SelectedIndex = 5;
             SourceBitrateOption.IsEnabled = false;
             SourceBitrateOption.Content = "Source bitrate unavailable";
             SourceBitrateOption.Tag = null;
@@ -568,6 +570,36 @@ public partial class MainWindow : Window
     }
 
     private string SelectedBitrate() => (BitrateBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "192k";
+
+    private AudioTools.TrackTags EffectiveTags(CutClip clip)
+    {
+        var selected = LanguageBox.SelectedItem as ComboBoxItem;
+        var languageAlbum = selected?.Tag?.ToString() != "auto" ? selected?.Content?.ToString() : null;
+        return new AudioTools.TrackTags(clip.Title, clip.Artist ?? _settings.DefaultArtist, clip.Album ?? languageAlbum ?? _settings.DefaultAlbum);
+    }
+
+    private AudioTools.TrackTags? TagsFor(CutClip clip) => _settings.AddTags ? EffectiveTags(clip) : null;
+
+    private void EditTags_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeClip is null || _isBusy) return;
+        var clip = _activeClip;
+        var originalTitle = clip.Title ?? "";
+        var dialog = new TagsWindow(EffectiveTags(clip)) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        clip.Title = dialog.TitleValue;
+        clip.Artist = dialog.ArtistValue;
+        clip.Album = dialog.AlbumValue;
+        if (!string.Equals(originalTitle, clip.Title, StringComparison.Ordinal))
+        {
+            var name = FilenameFormatter.FromTitle(clip.Title, _settings.Transliterate, _settings.UseUnderscores);
+            if (!string.IsNullOrEmpty(name))
+            {
+                var separator = _settings.UseUnderscores ? "_" : " ";
+                clip.Name = _settings.KeepNumber ? $"{_clips.IndexOf(clip) + 1:000}{separator}{name}" : name;
+            }
+        }
+    }
 
     private string? ConfiguredSaveFolder() => _settings.SaveMode switch
     {

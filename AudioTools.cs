@@ -9,6 +9,7 @@ namespace AudioCutter;
 
 public static class AudioTools
 {
+    public sealed record TrackTags(string? Title = null, string? Artist = null, string? Album = null);
     private static readonly Regex SilenceRegex = new(@"silence_(start|end):\s*(-?\d+(?:\.\d+)?)", RegexOptions.Compiled);
 
     public static bool IsFfmpegAvailable(out string message)
@@ -147,11 +148,11 @@ public static class AudioTools
         return clips;
     }
 
-    public static async Task ExportMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate = null, bool overwrite = true)
+    public static async Task ExportMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate = null, bool overwrite = true, TrackTags? tags = null)
     {
         if (overwrite)
         {
-            await EncodeMp3Async(input, output, start, end, bitrate, sampleRate);
+            await EncodeMp3Async(input, output, start, end, bitrate, sampleRate, tags);
             return;
         }
 
@@ -162,7 +163,7 @@ public static class AudioTools
         var ownsTemporary = true;
         try
         {
-            await EncodeMp3Async(input, temporary, start, end, bitrate, sampleRate);
+            await EncodeMp3Async(input, temporary, start, end, bitrate, sampleRate, tags);
             File.Move(temporary, output, overwrite: false);
             ownsTemporary = false;
         }
@@ -172,9 +173,16 @@ public static class AudioTools
         }
     }
 
-    private static async Task EncodeMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate)
+    private static async Task EncodeMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate, TrackTags? tags)
     {
         var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.###", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.###", CultureInfo.InvariantCulture), "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", bitrate };
+        arguments.AddRange(["-map_metadata", "-1", "-map_metadata:s:a", "-1", "-map_chapters", "-1", "-write_id3v1", "0"]);
+        if (tags is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(tags.Title)) arguments.AddRange(["-metadata", "title=" + tags.Title]);
+            if (!string.IsNullOrWhiteSpace(tags.Artist)) arguments.AddRange(["-metadata", "artist=" + tags.Artist]);
+            if (!string.IsNullOrWhiteSpace(tags.Album)) arguments.AddRange(["-metadata", "album=" + tags.Album]);
+        }
         if (sampleRate is not null) { arguments.Add("-ar"); arguments.Add(sampleRate.Value.ToString(CultureInfo.InvariantCulture)); }
         arguments.Add(output);
         await RunTextAsync("ffmpeg", arguments);

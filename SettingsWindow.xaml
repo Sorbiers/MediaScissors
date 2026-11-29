@@ -26,6 +26,11 @@
         <TextBlock Text="SPLITTING" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" Margin="0,0,0,9" />
         <StackPanel Orientation="Horizontal"><TextBlock Text="Default pause (s)" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBox x:Name="DefaultPause" Width="90" /></StackPanel>
         <TextBlock Text="Enter auto or a minimum pause in seconds." Foreground="{StaticResource MutedText}" Margin="0,5,0,0" />
+        <TextBlock Text="MP3 TAGS" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" Margin="0,20,0,9" />
+        <CheckBox x:Name="AddTags" Content="Add title, artist and album tags" Margin="0,0,0,10" />
+        <TextBlock Text="Default artist" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><TextBox x:Name="DefaultArtist" Margin="0,0,0,10" />
+        <TextBlock Text="Default album" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><TextBox x:Name="DefaultAlbum" />
+        <TextBlock Text="A selected recognition language overrides the default album." Foreground="{StaticResource MutedText}" Margin="0,5,0,0" TextWrapping="Wrap" />
       </StackPanel>
     </ScrollViewer>
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0"><Button Content="Cancel" IsCancel="True" Margin="0,0,8,0" /><Button Content="Save settings" IsDefault="True" Click="Save_Click" Background="#175D57" BorderBrush="#55D6BE" /></StackPanel>

@@ -2,6 +2,8 @@ using System.Text.Json;
 using AudioCutter;
 
 var settings = new AppSettings { AddBitrate = true, AddLanguage = true };
+if (!settings.AddTags) throw new Exception("Tags must be enabled by default.");
+if (FilenameFormatter.FromTitle("Їжак, є ґанок", true, true) != "yizhak_ye_ganok" || FilenameFormatter.FromTitle("Ça va?", false, false) != "Ça va" || FilenameFormatter.FromTitle("你好，世界", true, true) != "你好_世界") throw new Exception("Title filename sanitization failed.");
 if (FilenameFormatter.Format("001_Привет", 1, "uk", "192k", settings) != "001_Привет_uk_192k.mp3") throw new Exception("Basic filename options failed.");
 settings.UseMask = true;
 if (FilenameFormatter.Format("001_Привет", 1, "uk", "192k", settings) != "001_Привет_uk_192k.mp3") throw new Exception("Filename mask failed.");
