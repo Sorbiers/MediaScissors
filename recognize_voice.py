@@ -16,10 +16,13 @@ def filename_text(text, transliterate=True):
     cyrillic = dict(zip(
         "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
         ("a", "b", "v", "g", "d", "e", "yo", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya")))
+    cyrillic.update({"і": "i", "ї": "yi", "є": "ye", "ґ": "g"})
     text = "".join(cyrillic.get(char, char) for char in text.lower())
     text = text.replace("œ", "oe").replace("æ", "ae")
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
-    return re.sub(r"[^a-z0-9]+", "_", text).strip("_")[:90].rstrip("_")
+    text = unicodedata.normalize("NFKD", text)
+    # Preserve scripts without a transliteration mapping instead of losing words.
+    clean = "".join(char if char.isalnum() else "_" if not unicodedata.category(char).startswith("M") else "" for char in text)
+    return re.sub(r"_+", "_", clean).strip("_")[:90].rstrip("_")
 
 
 def main():

@@ -7,6 +7,8 @@ class RecognizedNameTests(unittest.TestCase):
     def test_transliteration_remains_default(self):
         self.assertEqual(filename_text("Привет, мир! Ёж."), "privet_mir_yozh")
         self.assertEqual(filename_text("Ça va? L'été!"), "ca_va_l_ete")
+        self.assertEqual(filename_text("Їжак, є ґанок та ірис"), "yizhak_ye_ganok_ta_iris")
+        self.assertEqual(filename_text("你好，世界!"), "你好_世界")
 
     def test_original_alphabet_and_accents_are_preserved(self):
         self.assertEqual(filename_text("Привет, мир! Ёж.", False), "Привет_мир_Ёж")

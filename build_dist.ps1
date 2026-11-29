@@ -121,6 +121,11 @@ try {
     foreach ($name in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stagePath $name) -PathType Leaf)) { throw "Publish is missing $name; DIST was not changed." }
     }
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $stagePath 'LICENSE.txt')
+    foreach ($name in @('FFMPEG-LICENSE.txt', 'FFMPEG-README.txt')) {
+        $notice = Join-Path (Join-Path $projectRoot 'tools') $name
+        if (Test-Path -LiteralPath $notice -PathType Leaf) { Copy-Item -LiteralPath $notice -Destination $stagePath }
+    }
     if ($Full) {
         Write-Host 'Bundling Python, speech recognition dependencies, and the cached small model...'
         Copy-FullRecognitionRuntime $stagePath

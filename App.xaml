@@ -37,7 +37,7 @@
       <Setter Property="Padding" Value="8,5" /><Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
         <Border x:Name="InputBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
-          <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
+          <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
         </Border>
         <ControlTemplate.Triggers>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="#A2B1BD" /><Setter TargetName="InputBorder" Property="Background" Value="#1B252D" /><Setter TargetName="InputBorder" Property="BorderBrush" Value="#374650" /></Trigger>
@@ -65,8 +65,8 @@
                 </ControlTemplate></ToggleButton.Template>
               </ToggleButton>
               <Popup Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" PopupAnimation="Fade">
-                <Border Background="#27313C" BorderBrush="#465361" BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
-                  <ScrollViewer CanContentScroll="True"><ItemsPresenter /></ScrollViewer>
+                <Border Background="#27313C" BorderBrush="#465361" BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="360">
+                  <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto"><ItemsPresenter /></ScrollViewer>
                 </Border>
               </Popup>
             </Grid>

@@ -42,6 +42,16 @@ public static class AudioTools
         return duration;
     }
 
+    public static async Task<ComfyMetadata?> GetComfyMetadataAsync(string input)
+    {
+        try
+        {
+            var output = await RunTextAsync("ffprobe", ["-v", "error", "-show_entries", "format_tags=prompt", "-of", "json", input]);
+            return ComfyMetadataParser.Parse(output);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or JsonException) { return null; }
+    }
+
     public static async Task<long?> GetAudioBitrateAsync(string input)
     {
         var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=bit_rate", "-of", "json", input]);

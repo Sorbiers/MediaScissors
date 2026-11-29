@@ -33,12 +33,25 @@ public partial class MainWindow : Window
     private bool _isPlaying;
     private bool _isBusy;
     private bool _startupHandled;
+    private AppSettings _settings = SettingsStore.Load();
+    private string? _lastOpenFolder;
+    private string? _lastSaveFolder;
+    private bool _updatingZoom;
 
     public MainWindow()
     {
         InitializeComponent();
+        LanguageBox.Items.Add(new ComboBoxItem { Content = "Auto language", Tag = "auto" });
+        foreach (var (code, name) in LanguageCatalog.All.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+            LanguageBox.Items.Add(new ComboBoxItem { Content = name, Tag = code });
+        LanguageBox.SelectedIndex = 0;
+        PauseBox.Text = _settings.DefaultPause ?? "auto";
         ClipList.ItemsSource = _clips;
         Waveform.ActiveClipChanged += SelectClip;
+        Waveform.ViewportChanged += Waveform_ViewportChanged;
+        Waveform.ClipPlayRequested += clip => { SelectClip(clip); StartPlayback(clip.Start, clip.End, clip); };
+        Waveform.ClipSaveRequested += async clip => { SelectClip(clip); await SaveClipAsync(clip, forceDialog: true); };
+        Waveform.ClipRemoveRequested += RemoveClip;
         _playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
         _playbackTimer.Tick += PlaybackTimer_Tick;
         _player.MediaEnded += (_, _) => StopPlayback();
@@ -63,6 +76,7 @@ public partial class MainWindow : Window
             Title = "Open audio or video file",
             Filter = "Audio and video (*.mp3;*.mp4)|*.mp3;*.mp4|MP3 audio (*.mp3)|*.mp3|MP4 video (*.mp4)|*.mp4",
             CheckFileExists = true,
+            InitialDirectory = _lastOpenFolder,
         };
         if (dialog.ShowDialog(this) != true) return;
         await LoadSourceAsync(dialog.FileName);
@@ -122,11 +136,17 @@ public partial class MainWindow : Window
             var peaksTask = AudioTools.ReadPeaksAsync(path);
             var bitrateTask = AudioTools.GetAudioBitrateAsync(path);
             var sampleRateTask = AudioTools.GetAudioSampleRateAsync(path);
-            await Task.WhenAll(durationTask, peaksTask, bitrateTask, sampleRateTask);
+            var metadataTask = AudioTools.GetComfyMetadataAsync(path);
+            await Task.WhenAll(durationTask, peaksTask, bitrateTask, sampleRateTask, metadataTask);
 
             _sourceFile = path;
+            _lastOpenFolder = Path.GetDirectoryName(path);
             _duration = durationTask.Result;
             _sourceSampleRate = sampleRateTask.Result;
+            var metadata = metadataTask.Result;
+            ComfyPanel.Visibility = metadata is null ? Visibility.Collapsed : Visibility.Visible;
+            ComfyModels.Text = metadata is null ? "" : "Models: " + (metadata.Models.Count == 0 ? "not specified" : string.Join(", ", metadata.Models));
+            ComfyPrompt.Text = metadata?.Prompt ?? "";
             FileLabel.Text = path;
             SourceBitrateLabel.Text = bitrateTask.Result is long bitrate
                 ? $"Source audio bitrate: {bitrate / 1000.0:0.#} kbps"
@@ -217,6 +237,24 @@ public partial class MainWindow : Window
         UpdateSelectionText();
     }
 
+    private void ZoomIn_Click(object sender, RoutedEventArgs e) => Waveform.Zoom(1.5);
+    private void ZoomOut_Click(object sender, RoutedEventArgs e) => Waveform.Zoom(1 / 1.5);
+    private void ZoomFit_Click(object sender, RoutedEventArgs e) => Waveform.Fit();
+    private void ZoomScroll_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_updatingZoom && Waveform is not null) Waveform.SetViewStart(e.NewValue);
+    }
+    private void Waveform_ViewportChanged(object? sender, EventArgs e)
+    {
+        if (ZoomScroll is null || ZoomLabel is null) return;
+        _updatingZoom = true;
+        ZoomScroll.Maximum = Math.Max(0, Waveform.Duration - Waveform.ViewLength);
+        ZoomScroll.Value = Math.Min(ZoomScroll.Maximum, Waveform.ViewStart);
+        ZoomScroll.Visibility = ZoomScroll.Maximum > .001 ? Visibility.Visible : Visibility.Collapsed;
+        ZoomLabel.Text = $"{Waveform.ZoomLevel:0.#}×";
+        _updatingZoom = false;
+    }
+
     private void MultipleToggle_Changed(object sender, RoutedEventArgs e)
     {
         var multiple = MultipleToggle.IsChecked == true;
@@ -227,6 +265,13 @@ public partial class MainWindow : Window
             var clip = NewClip(Path.GetFileNameWithoutExtension(_sourceFile), 0, _duration);
             _clips.Add(clip);
             SelectClip(clip);
+        }
+        else if (!multiple && _clips.Count > 1)
+        {
+            var first = _clips[0];
+            if (_playingClip is not null && _playingClip != first) StopPlayback();
+            while (_clips.Count > 1) _clips.RemoveAt(_clips.Count - 1);
+            SelectClip(first);
         }
         RefreshWaveform();
     }
@@ -246,20 +291,12 @@ public partial class MainWindow : Window
     private async void AutoSplit_Click(object sender, RoutedEventArgs e)
     {
         if (_sourceFile is null) return;
-        var input = PauseBox.Text.Trim();
-        double? pause = null;
-        if (!string.IsNullOrEmpty(input) && !input.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        if (!SettingsStore.TryParsePause(PauseBox.Text, out var pause))
         {
-            if ((!double.TryParse(input, NumberStyles.Float, CultureInfo.CurrentCulture, out var parsed) &&
-                 !double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) ||
-                !double.IsFinite(parsed) || parsed < .001 || parsed > 86400)
-            {
-                MessageBox.Show(this, "Enter auto or a pause length from 0.001 to 86400 seconds, for example 0.45.", "Invalid pause length", MessageBoxButton.OK, MessageBoxImage.Warning);
-                PauseBox.Focus();
-                PauseBox.SelectAll();
-                return;
-            }
-            pause = parsed;
+            MessageBox.Show(this, "Enter auto or a pause length from 0.001 to 86400 seconds, for example 0.45.", "Invalid pause length", MessageBoxButton.OK, MessageBoxImage.Warning);
+            PauseBox.Focus();
+            PauseBox.SelectAll();
+            return;
         }
         try
         {
@@ -308,7 +345,7 @@ public partial class MainWindow : Window
         var clips = _clips.ToArray();
         var ranges = clips.Select(clip => new VoiceRecognition.Range(clip.Start, clip.End)).ToArray();
         var language = (LanguageBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
-        var transliterate = TransliterateBox.IsChecked == true;
+        var transliterate = _settings.Transliterate;
         try
         {
             StopPlayback();
@@ -319,7 +356,10 @@ public partial class MainWindow : Window
             for (var i = 0; i < clips.Length; i++)
             {
                 if (string.IsNullOrWhiteSpace(result.Results[i].Name)) continue;
-                clips[i].Name = $"{i + 1:000}_{result.Results[i].Name}";
+                var phrase = _settings.UseUnderscores ? result.Results[i].Name : result.Results[i].Name.Replace('_', ' ');
+                var separator = _settings.UseUnderscores ? "_" : " ";
+                clips[i].Name = _settings.KeepNumber ? $"{i + 1:000}{separator}{phrase}" : phrase;
+                clips[i].Language = result.Language;
                 recognized++;
             }
             StatusLabel.Text = $"Recognized {recognized} of {clips.Length} windows ({result.Language}); unrecognized names were kept.";
@@ -373,23 +413,25 @@ public partial class MainWindow : Window
     private async void SaveAll_Click(object sender, RoutedEventArgs e)
     {
         if (_sourceFile is null || _clips.Count == 0 || _isBusy) return;
-        var dialog = new OpenFolderDialog
+        var folder = ConfiguredSaveFolder();
+        if (folder is null)
         {
-            Title = "Choose a folder for all MP3 fragments",
-            InitialDirectory = Path.GetDirectoryName(_sourceFile),
-            Multiselect = false,
-        };
-        if (dialog.ShowDialog(this) != true) return;
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for all MP3 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
+            if (dialog.ShowDialog(this) != true) return;
+            folder = dialog.FolderName;
+        }
+        if (!Directory.Exists(folder)) { ShowError("The configured save folder is not available: " + folder); return; }
+        _lastSaveFolder = folder;
         var quality = SelectedBitrate();
         var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
         var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
-        var items = _clips.Select(clip => new BatchExport.Item(OutputName(clip.Name, quality), clip.Start, clip.End)).ToArray();
+        var items = _clips.Select((clip, index) => new BatchExport.Item(FilenameFormatter.Format(clip.Name, index + 1, clip.Language, quality, _settings), clip.Start, clip.End)).ToArray();
         try
         {
             SetBusy(true, "Saving fragments…");
-            var saved = await BatchExport.SaveAsync(_sourceFile, dialog.FolderName, items, quality, sampleRate,
+            var saved = await BatchExport.SaveAsync(_sourceFile, folder, items, quality, sampleRate,
                 (current, total, name) => StatusLabel.Text = $"Saving {current} of {total}: {name}…");
-            StatusLabel.Text = $"Saved {saved.Count} MP3 files in {dialog.FolderName}";
+            StatusLabel.Text = $"Saved {saved.Count} MP3 files in {folder}";
         }
         catch (BatchExport.BatchExportException exception)
         {
@@ -399,11 +441,27 @@ public partial class MainWindow : Window
         finally { SetBusy(false); }
     }
 
-    private async Task SaveClipAsync(CutClip clip)
+    private async Task SaveClipAsync(CutClip clip, bool forceDialog = false)
     {
         if (_sourceFile is null) return;
         var quality = SelectedBitrate();
-        var fileName = OutputName(clip.Name, quality);
+        var fileName = FilenameFormatter.Format(clip.Name, Math.Max(1, _clips.IndexOf(clip) + 1), clip.Language, quality, _settings);
+        var folder = forceDialog ? null : ConfiguredSaveFolder();
+        if (folder is not null)
+        {
+            if (!Directory.Exists(folder)) { ShowError("The configured save folder is not available: " + folder); return; }
+            _lastSaveFolder = folder;
+            try
+            {
+                SetBusy(true, $"Saving {fileName}…");
+                var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
+                var saved = await BatchExport.SaveAsync(_sourceFile, folder, [new BatchExport.Item(fileName, clip.Start, clip.End)], quality, AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate));
+                StatusLabel.Text = $"Saved {Path.GetFileName(saved[0])}";
+            }
+            catch (Exception exception) { ShowError("Could not save the MP3 file.\n\n" + exception.Message); }
+            finally { SetBusy(false); }
+            return;
+        }
         var dialog = new SaveFileDialog
         {
             Title = "Save MP3 fragment",
@@ -411,10 +469,11 @@ public partial class MainWindow : Window
             DefaultExt = ".mp3",
             AddExtension = true,
             FileName = fileName,
-            InitialDirectory = Path.GetDirectoryName(_sourceFile),
+            InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile),
             OverwritePrompt = true,
         };
         if (dialog.ShowDialog(this) != true) return;
+        _lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
         if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(_sourceFile), StringComparison.OrdinalIgnoreCase))
         {
             ShowError("Choose a different file name so the source file is preserved.");
@@ -510,19 +569,26 @@ public partial class MainWindow : Window
 
     private string SelectedBitrate() => (BitrateBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "192k";
 
-    private string OutputName(string requestedName, string bitrate)
+    private string? ConfiguredSaveFolder() => _settings.SaveMode switch
     {
-        var invalid = Path.GetInvalidFileNameChars();
-        var clean = string.Concat(requestedName.Select(c => invalid.Contains(c) ? '_' : c)).Trim().TrimEnd('.', ' ');
-        if (clean.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) clean = clean[..^4].TrimEnd('.', ' ');
-        if (string.IsNullOrWhiteSpace(clean)) clean = "audio_fragment";
-        var device = clean.Split('.')[0];
-        if (device.Equals("CON", StringComparison.OrdinalIgnoreCase) || device.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
-            device.Equals("AUX", StringComparison.OrdinalIgnoreCase) || device.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
-            (device.Length == 4 && (device.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || device.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) && device[3] is >= '1' and <= '9'))
-            clean = "_" + clean;
-        if (AppendFormatBox.IsChecked == true) clean += "_" + bitrate;
-        return clean + ".mp3";
+        "Source" => _sourceFile is null ? null : Path.GetDirectoryName(_sourceFile),
+        "Folder" => _settings.SaveFolder,
+        _ => null,
+    };
+
+    private void Settings_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SettingsWindow(_settings) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            SettingsStore.Save(dialog.Result);
+            _settings = dialog.Result;
+            PauseBox.Text = _settings.DefaultPause;
+            StatusLabel.Text = "Settings saved.";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        { ShowError("Could not save settings.\n\n" + exception.Message); }
     }
 
     private void SetBusy(bool busy, string? status = null)
@@ -535,6 +601,7 @@ public partial class MainWindow : Window
     private void LoadButtonState(bool enabled)
     {
         LoadFileButton.IsEnabled = enabled;
+        SettingsButton.IsEnabled = enabled;
         PlayButton.IsEnabled = enabled && _sourceFile is not null;
         MultipleToggle.IsEnabled = enabled;
         SaveSelectedButton.IsEnabled = enabled && _activeClip is not null;
@@ -542,7 +609,10 @@ public partial class MainWindow : Window
         RestoreSelectionButton.IsEnabled = enabled && _sourceFile is not null;
         PlaySelectionButton.IsEnabled = enabled && _activeClip is not null;
         BitrateBox.IsEnabled = enabled;
-        AppendFormatBox.IsEnabled = enabled;
+        ZoomInButton.IsEnabled = enabled && _sourceFile is not null;
+        ZoomOutButton.IsEnabled = enabled && _sourceFile is not null;
+        ZoomFitButton.IsEnabled = enabled && _sourceFile is not null;
+        ZoomScroll.IsEnabled = enabled;
         MultiplePanel.IsEnabled = enabled && _sourceFile is not null;
         Waveform.IsEnabled = enabled;
     }

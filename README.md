@@ -1,55 +1,56 @@
 # Audio Cutter
 
-A Windows desktop app for taking fragments from `.mp3` and `.mp4` files and saving them as MP3s.
+Audio Cutter is a Windows app for extracting audio fragments from MP3 and MP4 files and saving them as MP3s.
 
 ![Audio Cutter waveform and cutting windows](docs/screenshot.jpg)
 
-## Features
+## Download and run
 
-- Load MP3 or MP4 and view a decoded waveform. You can use **Load file**, drop a file onto the window, or pass a file path on the command line.
-- Move or resize the highlighted cutting window directly on the waveform.
-- Play the source or only the selected window.
-- **Play** starts the source at the beginning and changes to **Stop** while audio is playing. Stop returns the playhead to the beginning; **Play selected** starts at the selected window.
-- While a selected window is playing, **Play selected** and that window's row button change to **Stop**; click either to stop it. Clicking another row's Play button switches to that window.
-- Save the selection as MP3 at 128, 192, 256, or 320 kbps, with an optional bitrate suffix in the name.
-- Switch to **Multiple** mode for several colored cutting windows, each with an editable output name and its own Play / Save / Remove controls.
-- Drag any window's colored edge on the waveform to resize it. Use its **Select** button to bring it forward when windows overlap, then drag inside it to move it.
-- Press **Delete** to remove the selected window. Delete edits text normally while a filename or other text field is focused. If the last window is removed in single mode, use **Add frame** to create another.
-- **Save all** lets you choose one folder and exports every window using the selected MP3 quality and its filename. Existing files and duplicate names get numbered suffixes and are not overwritten.
-- Use **Auto split by pause** to create windows from detected silences. It follows the pause-threshold approach used by `D:\phraseSplitter` (detect short silences, estimate a useful cutoff, and retain 100 ms around clips).
-- Set **Pause (s)** to `auto` (or leave it blank) for automatic estimation, or enter a minimum pause length in seconds from 0.001 to 86400, such as `0.45`. Shorter pauses usually create more windows. Splitting replaces the existing windows.
-- **Recognize voice** transcribes the current windows and replaces their names with numbered, filename-safe text. Leave **Transliterate** checked for Latin transliterations, or uncheck it to retain the original alphabet and accents. Choose automatic language detection, English, Russian, or French. Windows with no recognized text keep their existing names. Review the names before saving.
-- The source audio stream's bitrate is shown when available; the MP3 quality selector controls the output bitrate.
-- Choose **Source → … kbps** to export at the closest supported MP3 constant bitrate to the source audio stream's reported bitrate. A variable-bitrate source is approximated by its reported average; MP4 audio is re-encoded as MP3. The sample rate is adjusted if necessary to produce the selected MP3 bitrate.
+Download the Windows x64 package from [Releases](https://github.com/Sorbiers/audio-cutter/releases), extract the entire ZIP, and run `AudioCutter.exe`. Keep the bundled FFmpeg files, Python runtime, recognition script, and speech model alongside it. The full package does not require a separate Python or .NET installation, and speech recognition works offline.
 
-## Requirement
-
-FFmpeg and FFprobe are third-party tools and are not stored in this source repository. To make a distributable build, obtain a Windows build from [FFmpeg](https://ffmpeg.org/download.html) and put `ffmpeg.exe` and `ffprobe.exe` in the project's `tools` folder. The build copies them next to the app. For development, you can instead put them beside `AudioCutter.exe` or add their folder to `PATH`.
-
-The app tests both executables when a file is loaded and gives a direct error if either cannot run.
-
-Voice recognition uses `D:\phraseSplitter\.venv\Scripts\python.exe` and its `faster-whisper` package. Set the environment variable `AUDIOCUTTER_PYTHON` to another Python executable with `faster-whisper` installed if needed. Recognition uses the `small` model on CPU; its first use may download the model. Keep `recognize_voice.py` beside the app.
-
-## Build and run
-
-Run `build_dist.bat` to publish the latest Release build into `DIST\AudioCutter.exe`. Close any copy running from `DIST` before building. The script publishes to a staging folder first, then empties `DIST` completely and copies the new build there; keep personal files elsewhere. Use `build_dist.bat --no-pause` in scripts.
-
-Run `build_full.bat` for a self-contained Windows x64 executable with the .NET runtime, FFmpeg, Python recognition dependencies, and the `small` speech model. It uses the installed `D:\phraseSplitter\.venv` and cached faster-whisper model as build inputs; set `AUDIOCUTTER_PYTHON` and `AUDIOCUTTER_MODEL` to alternative local paths if needed. The full package is large. Keep the `runtime` and `models` folders, FFmpeg executables, and `recognize_voice.py` beside `AudioCutter.exe`. This build also replaces everything in `DIST` after staging succeeds, and can recognize speech offline without an installed Python or .NET runtime.
-
-To open a source directly, run for example:
+Open a file with **Load file**, drop it onto the window, or pass its path as a command-line argument:
 
 ```powershell
-.\DIST\AudioCutter.exe "D:\path to audio\recording.mp4"
+.\AudioCutter.exe "D:\path to audio\recording.mp4"
 ```
 
-Create a portable framework-dependent release folder with:
+## Cutting and playback
 
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained false
+- Drag a frame or its colored edges to move or resize it. In **Multiple** mode, each frame has an editable name and its own controls. Select a row to bring an overlapping frame forward. Turning Multiple off keeps the first frame.
+- Double-click a frame to play it, or right-click it for **Play fragment**, **Save as**, and **Remove frame**. Press Delete to remove the selected frame when a text field is not focused.
+- **Play** starts at the beginning; its button changes to **Stop** during playback. **Play selected** plays the chosen frame and can stop playback as well.
+- Use the mouse wheel or the − / + buttons to zoom, **Fit** to show the whole file, and the horizontal scrollbar or Shift + wheel to move around when zoomed.
+- **Save all** exports the frames together. The app avoids overwriting existing files when saving to a folder automatically.
+- **Auto split by pause** detects silence and creates frames around speech, retaining approximately 100 ms at clip boundaries. Set **Pause (s)** to `auto` for an estimated threshold or enter a minimum pause in seconds (0.001–86400). Splitting replaces existing frames.
+- **Recognize voice** uses the multilingual Whisper small model to fill frame names. Choose automatic language detection or one of its 99 supported languages. Review the results before saving; frames with no recognized text keep their names.
+- For files containing a ComfyUI prompt graph, the app displays prompt text and model names found in the embedded metadata.
+
+The source audio bitrate is displayed when available. Choose a fixed MP3 bitrate or **Source** to approximate it using the closest supported MP3 constant bitrate. MP4 audio must be encoded to MP3, and MP3 fragments are also re-encoded; encoding can cause some quality loss. A variable-bitrate source is approximated using its reported average bitrate.
+
+## Settings
+
+Use the gear button to save preferences for recognition and filenames, the save destination, and the default pause. Settings persist between runs; the last open and save folders are tracked separately during the current session.
+
+Naming options include keeping the sequence number after recognition, adding language or bitrate, underscores, and transliteration. Transliteration handles common Cyrillic and accented Latin text; characters from unsupported scripts are retained. Alternatively, enable a filename mask. `###` inserts a zero-padded frame number and `%name%`, `%lang%`, and `%bitrate%` insert their corresponding values. The default mask is `###_*%name%_%lang%_*%bitrate%`; the `*` markers before tokens are optional and omitted from the resulting filename. Language is available after recognition.
+
+Save destinations can be a selected folder, the source folder, or **Save as** for each export. The frame's right-click **Save as** always opens a save dialog. **Save all** allows choosing a destination when the setting is **Save as**.
+
+## Build from source
+
+Install the .NET 8 SDK and obtain Windows builds of `ffmpeg.exe` and `ffprobe.exe` from [FFmpeg](https://ffmpeg.org/download.html); place both in `tools`. They are not stored in this repository. The app verifies both tools when loading a file.
+
+Run `build_dist.bat` for a framework-dependent Release build or `build_full.bat` for a self-contained Windows x64 build with FFmpeg, Python, recognition dependencies, and the small model. Both scripts stage the build first and then **empty and replace `DIST`**; keep personal files elsewhere and close any app running from that directory before building. Pass `--no-pause` for automation.
+
+The full build needs a local Python virtual environment with `faster-whisper` installed and a cached `Systran/faster-whisper-small` model. By default it uses `D:\phraseSplitter\.venv\Scripts\python.exe`; set `AUDIOCUTTER_PYTHON` to another environment. For example, after creating a Python virtual environment and installing `faster-whisper`, run in Command Prompt:
+
+```bat
+set AUDIOCUTTER_PYTHON=D:\path\to\venv\Scripts\python.exe
+%AUDIOCUTTER_PYTHON% -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8')"
+build_full.bat
 ```
 
-The executable is then in `bin\Release\net8.0-windows\win-x64\publish`.
+The first model load may download the model. To use a model outside the Hugging Face cache, set `AUDIOCUTTER_MODEL` to its folder. The build verifies the bundled model offline before replacing `DIST`.
 
 ## License
 
-The Audio Cutter source is available under the [MIT License](LICENSE). FFmpeg, the speech model, Python, and their dependencies are separate third-party projects with their own licenses.
+Audio Cutter is available under the [MIT License](LICENSE). FFmpeg, the speech model, Python, and their dependencies are separate third-party projects with their own licenses.

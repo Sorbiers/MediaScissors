@@ -26,6 +26,11 @@ internal static class Program
         clips.Add(first);
         clips.Add(second);
         ((ToggleButton)window.FindName("MultipleToggle")).IsChecked = true;
+        ((ToggleButton)window.FindName("MultipleToggle")).IsChecked = false;
+        if (clips.Count != 1 || clips[0] != first) throw new Exception("Leaving Multiple mode did not keep only the first frame.");
+        ((ToggleButton)window.FindName("MultipleToggle")).IsChecked = true;
+        clips.Add(second);
+        type.GetMethod("RefreshWaveform", flags)!.Invoke(window, []);
         type.GetMethod("SelectClip", flags)!.Invoke(window, [first]);
         var guard = type.GetMethod("CanDeleteFrame", BindingFlags.NonPublic | BindingFlags.Static)!;
         bool Allowed(Key key, bool repeat, ModifierKeys modifiers, bool busy, CutClip? clip, IInputElement? focus) =>

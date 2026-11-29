@@ -20,6 +20,7 @@ public sealed class CutClip : INotifyPropertyChanged
     }
 
     public Brush Brush { get; }
+    public string? Language { get; set; }
     public string Name
     {
         get => _name;

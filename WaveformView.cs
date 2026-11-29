@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 namespace AudioCutter;
 
@@ -19,6 +21,9 @@ public sealed class WaveformView : FrameworkElement
     private double _dragOriginTime;
     private double _originalStart;
     private double _originalEnd;
+    private double _duration;
+    private double _viewStart;
+    private double _viewLength;
 
     private enum DragAction { None, ResizeStart, ResizeEnd, Move }
 
@@ -30,11 +35,51 @@ public sealed class WaveformView : FrameworkElement
         MouseMove += OnMouseMove;
         MouseLeftButtonUp += OnMouseUp;
         LostMouseCapture += (_, _) => _dragAction = DragAction.None;
+        MouseRightButtonDown += OnRightMouseDown;
+        MouseWheel += OnMouseWheel;
     }
 
-    public double Duration { get; set; }
+    public double Duration
+    {
+        get => _duration;
+        set { _duration = Math.Max(0, value); _viewStart = 0; _viewLength = _duration; InvalidateVisual(); ViewportChanged?.Invoke(this, EventArgs.Empty); }
+    }
+    public double ViewStart => _viewStart;
+    public double ViewLength => _viewLength;
+    public double ZoomLevel => _viewLength > 0 ? Duration / _viewLength : 1;
     public event EventHandler? SelectionChanged;
     public event Action<CutClip>? ActiveClipChanged;
+    public event EventHandler? ViewportChanged;
+    public event Action<CutClip>? ClipPlayRequested;
+    public event Action<CutClip>? ClipSaveRequested;
+    public event Action<CutClip>? ClipRemoveRequested;
+
+    public void Zoom(double factor, double anchor = .5)
+    {
+        if (Duration <= 0 || factor <= 0) return;
+        anchor = Math.Clamp(anchor, 0, 1);
+        var center = _viewStart + _viewLength * anchor;
+        _viewLength = Math.Clamp(_viewLength / factor, Math.Min(.1, Duration), Duration);
+        _viewStart = Math.Clamp(center - _viewLength * anchor, 0, Duration - _viewLength);
+        InvalidateVisual();
+        ViewportChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Fit()
+    {
+        _viewStart = 0;
+        _viewLength = Duration;
+        InvalidateVisual();
+        ViewportChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetViewStart(double start)
+    {
+        if (Duration <= 0) return;
+        _viewStart = Math.Clamp(start, 0, Math.Max(0, Duration - _viewLength));
+        InvalidateVisual();
+        ViewportChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     public void SetPeaks(float[] peaks)
     {
@@ -76,7 +121,7 @@ public sealed class WaveformView : FrameworkElement
             DrawClip(context, clip, false);
         if (_active is not null && _clips.Contains(_active)) DrawClip(context, _active, true);
 
-        if (_position >= 0 && _position <= Duration)
+        if (_position >= _viewStart && _position <= _viewStart + _viewLength)
         {
             var x = ToX(_position);
             context.DrawLine(new Pen(_playhead, 1.5), new Point(x, 0), new Point(x, ActualHeight));
@@ -91,31 +136,38 @@ public sealed class WaveformView : FrameworkElement
         var pen = new Pen(_wave, 1);
         for (var x = 0; x < width; x++)
         {
-            var index = Math.Min(_peaks.Length - 1, (int)((long)x * _peaks.Length / width));
-            var height = Math.Max(1, _peaks[index] * scale);
+            var first = Math.Clamp((int)((_viewStart + _viewLength * x / width) / Duration * _peaks.Length), 0, _peaks.Length - 1);
+            var last = Math.Clamp((int)Math.Ceiling((_viewStart + _viewLength * (x + 1) / width) / Duration * _peaks.Length), first + 1, _peaks.Length);
+            var peak = 0f;
+            for (var i = first; i < last; i++) peak = Math.Max(peak, _peaks[i]);
+            var height = Math.Max(1, peak * scale);
             context.DrawLine(pen, new Point(x + .5, middle - height), new Point(x + .5, middle + height));
         }
     }
 
     private void DrawClip(DrawingContext context, CutClip clip, bool active)
     {
-        var x1 = ToX(clip.Start);
-        var x2 = ToX(clip.End);
+        var x1 = Math.Max(0, ToX(clip.Start));
+        var x2 = Math.Min(ActualWidth, ToX(clip.End));
         if (x2 <= x1) return;
         var color = ((SolidColorBrush)clip.Brush).Color;
         var fill = new SolidColorBrush(Color.FromArgb(active ? (byte)72 : (byte)38, color.R, color.G, color.B));
         var pen = new Pen(clip.Brush, active ? 2 : 1);
-        context.DrawRectangle(fill, pen, new Rect(x1, 2, x2 - x1, Math.Max(0, ActualHeight - 4)));
+        context.DrawRectangle(fill, null, new Rect(x1, 2, x2 - x1, Math.Max(0, ActualHeight - 4)));
+        context.DrawLine(pen, new Point(x1, 2), new Point(x2, 2));
+        context.DrawLine(pen, new Point(x1, ActualHeight - 2), new Point(x2, ActualHeight - 2));
+        var startVisible = clip.Start >= _viewStart;
+        var endVisible = clip.End <= _viewStart + _viewLength;
+        if (startVisible) context.DrawLine(pen, new Point(x1, 2), new Point(x1, ActualHeight - 2));
+        if (endVisible) context.DrawLine(pen, new Point(x2, 2), new Point(x2, ActualHeight - 2));
         if (!active)
         {
-            context.DrawRectangle(clip.Brush, null, new Rect(x1 - 2, middleY(), 4, 18));
-            context.DrawRectangle(clip.Brush, null, new Rect(x2 - 2, middleY(), 4, 18));
+            if (startVisible) context.DrawRectangle(clip.Brush, null, new Rect(x1 - 2, middleY(), 4, 18));
+            if (endVisible) context.DrawRectangle(clip.Brush, null, new Rect(x2 - 2, middleY(), 4, 18));
             return;
         }
-        context.DrawLine(_handlePen, new Point(x1, 5), new Point(x1, ActualHeight - 5));
-        context.DrawLine(_handlePen, new Point(x2, 5), new Point(x2, ActualHeight - 5));
-        context.DrawRectangle(Brushes.White, null, new Rect(x1 - 2, middleY(), 4, 18));
-        context.DrawRectangle(Brushes.White, null, new Rect(x2 - 2, middleY(), 4, 18));
+        if (startVisible) { context.DrawLine(_handlePen, new Point(x1, 5), new Point(x1, ActualHeight - 5)); context.DrawRectangle(Brushes.White, null, new Rect(x1 - 2, middleY(), 4, 18)); }
+        if (endVisible) { context.DrawLine(_handlePen, new Point(x2, 5), new Point(x2, ActualHeight - 5)); context.DrawRectangle(Brushes.White, null, new Rect(x2 - 2, middleY(), 4, 18)); }
         double middleY() => (ActualHeight - 18) / 2;
     }
 
@@ -124,7 +176,13 @@ public sealed class WaveformView : FrameworkElement
         if (_clips.Count == 0 || Duration <= 0 || ActualWidth <= 0) return;
         Focus();
         var time = ToTime(e.GetPosition(this).X);
-        var handleRange = Duration * 8 / ActualWidth;
+        if (e.ClickCount >= 2)
+        {
+            var clicked = ClipAt(time);
+            if (clicked is not null) { Activate(clicked); ClipPlayRequested?.Invoke(clicked); e.Handled = true; }
+            return;
+        }
+        var handleRange = _viewLength * 8 / ActualWidth;
         var candidates = _clips.SelectMany((clip, index) => new[]
         {
             (Clip: clip, Action: DragAction.ResizeStart, Distance: Math.Abs(time - clip.Start), Index: index),
@@ -158,16 +216,11 @@ public sealed class WaveformView : FrameworkElement
             _dragAction = DragAction.Move;
         }
         if (target is null) return;
-        if (_active != target)
-        {
-            _active = target;
-            ActiveClipChanged?.Invoke(target);
-            InvalidateVisual();
-        }
+        Activate(target);
 
         _dragOriginTime = time;
-        _originalStart = _active.Start;
-        _originalEnd = _active.End;
+        _originalStart = target.Start;
+        _originalEnd = target.End;
         CaptureMouse();
         e.Handled = true;
     }
@@ -201,12 +254,49 @@ public sealed class WaveformView : FrameworkElement
         ReleaseMouseCapture();
     }
 
+    private CutClip? ClipAt(double time) => _active is not null && time >= _active.Start && time <= _active.End
+        ? _active : _clips.LastOrDefault(clip => time >= clip.Start && time <= clip.End);
+
+    private void Activate(CutClip clip)
+    {
+        if (_active == clip) return;
+        _active = clip;
+        ActiveClipChanged?.Invoke(clip);
+        InvalidateVisual();
+    }
+
+    private void OnRightMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (Duration <= 0 || ActualWidth <= 0) return;
+        var clip = ClipAt(ToTime(e.GetPosition(this).X));
+        if (clip is null) return;
+        Activate(clip);
+        var menu = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.MousePoint };
+        var play = new MenuItem { Header = "Play fragment" };
+        var save = new MenuItem { Header = "Save as…" };
+        var remove = new MenuItem { Header = "Remove frame" };
+        play.Click += (_, _) => ClipPlayRequested?.Invoke(clip);
+        save.Click += (_, _) => ClipSaveRequested?.Invoke(clip);
+        remove.Click += (_, _) => ClipRemoveRequested?.Invoke(clip);
+        menu.Items.Add(play); menu.Items.Add(save); menu.Items.Add(remove);
+        menu.IsOpen = true;
+        e.Handled = true;
+    }
+
+    private void OnMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Duration <= 0 || ActualWidth <= 0) return;
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) SetViewStart(_viewStart - Math.Sign(e.Delta) * _viewLength * .15);
+        else Zoom(e.Delta > 0 ? 1.5 : 1 / 1.5, Math.Clamp(e.GetPosition(this).X / ActualWidth, 0, 1));
+        e.Handled = true;
+    }
+
     private void RaiseChanged()
     {
         InvalidateVisual();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private double ToX(double seconds) => Math.Clamp(seconds / Duration, 0, 1) * ActualWidth;
-    private double ToTime(double x) => Math.Clamp(x / ActualWidth, 0, 1) * Duration;
+    private double ToX(double seconds) => (seconds - _viewStart) / _viewLength * ActualWidth;
+    private double ToTime(double x) => _viewStart + Math.Clamp(x / ActualWidth, 0, 1) * _viewLength;
 }
