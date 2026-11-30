@@ -14,10 +14,23 @@ Open a file with **Load file**, drop it onto the window, or pass its path as a c
 .\AudioCutter.exe "D:\path to audio\recording.mp4"
 ```
 
+## Command-line batch processing
+
+`AudioCutter.Cli.exe` runs without opening a window. It splits an MP4 at pauses, recognizes speech, and exports the fragments to the specified folder:
+
+```powershell
+.\DIST\AudioCutter.Cli.exe --input "D:\videos\recording.mp4" --output "D:\audio\fragments"
+```
+
+By default it writes MP3s at the closest supported bitrate to the source audio, preserving recognized text in the Title tag. Filenames use the original alphabet and spaces, with Windows-invalid characters removed or replaced. A fragment without recognized speech gets a fallback name. Existing files are not overwritten; duplicates receive numbered suffixes.
+
+Use `--pause 0.3` to set a minimum silence in seconds, `--language uk` to select a recognition language, and `--device cpu` or `--device cuda` to choose the processor. `--bitrate 192` sets an MP3 audio bitrate in kbps. Optional `--format mp4` exports video instead, or `--format both` exports both; MP4 video and audio bitrates default to the reported source bitrates when available. `--video-bitrate` overrides the video bitrate in kbps. Both MP3 audio and MP4 video are re-encoded. Use `--transliterate` or `--underscores` to change filename style. See `--help` for all options and exit codes.
+
 ## Cutting and playback
 
 - Drag a frame or its colored edges to move or resize it. In **Multiple** mode, each frame has an editable name and its own controls. Select a row to bring an overlapping frame forward. Turning Multiple off keeps the first frame.
 - Double-click a frame to play it, or right-click it for **Play fragment**, **Save as**, and **Remove frame**. Press Delete to remove the selected frame when a text field is not focused.
+- In Multiple mode, press **Insert** to add a frame, or **Enter** / **Space** to play or stop the selected frame. Shortcuts do not take over text fields or buttons. New frames use the gap after the selection, or the first available gap, with a minimum length of 20 ms and a maximum of 5 seconds. If no gap is large enough, no frame is added.
 - **Play** starts at the beginning; its button changes to **Stop** during playback. **Play selected** plays the chosen frame and can stop playback as well.
 - Use the mouse wheel or the − / + buttons to zoom, **Fit** to show the whole file, and the horizontal scrollbar or Shift + wheel to move around when zoomed.
 - **Save all** exports the frames together. The app avoids overwriting existing files when saving to a folder automatically.
@@ -25,7 +38,7 @@ Open a file with **Load file**, drop it onto the window, or pass its path as a c
 - **Recognize voice** uses the multilingual Whisper small model to fill frame names. Choose automatic language detection or one of its 99 supported languages. The ⓘ button shows model and last-run details. Review the results before saving; frames with no recognized text keep their names.
 - **Edit tags** edits the selected fragment's title, artist, and album. Recognized speech fills the title; changing it also updates the filename used by the naming options or mask.
 - For files containing a ComfyUI prompt graph, the app displays prompt text and model names found in the embedded metadata.
-- Expand **Video preview and boundary frames** for a live preview and the first and last frame of the played interval. Right-click a waveform frame and choose **Save as video** to export it as MP4; video is re-encoded for accurate cuts.
+- Expand **Video preview and boundary frames** for a live preview and the first and last frame of the played interval. Selecting or resizing a frame updates its still and boundary images. Right-click a waveform frame and choose **Save as video** to export it as MP4; video is re-encoded for accurate cuts.
 
 The source audio bitrate is displayed when available. Choose a fixed MP3 bitrate from 32 to 320 kbps or **Source** to approximate it using the closest supported MP3 constant bitrate. Lower bitrates produce smaller files with more quality loss. MP4 audio must be encoded to MP3, and MP3 fragments are also re-encoded. A variable-bitrate source is approximated using its reported average bitrate.
 
@@ -63,6 +76,8 @@ The first model load may download the model. To use a model outside the Hugging 
 
 Audio Cutter is available under the [MIT License](LICENSE). FFmpeg, the speech model, Python, and their dependencies are separate third-party projects with their own licenses.
 
-## Support
+## Community and support
 
-If you find Audio Cutter useful, you can [support the project on Ko-fi](https://ko-fi.com/sorbiers).
+- Report bugs and request features in [Issues](https://github.com/Sorbiers/audio-cutter/issues).
+- Ask questions and share ideas in [Discussions](https://github.com/Sorbiers/audio-cutter/discussions).
+- If you find Audio Cutter useful, you can [donate on Ko-fi](https://ko-fi.com/sorbiers).

@@ -2,6 +2,8 @@ using System.Collections;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AudioCutter;
 
@@ -41,6 +43,39 @@ internal static class Program
             (double)type.GetField("_duration", flags)!.GetValue(window)! <= 0 ||
             ((ICollection)type.GetField("_clips", flags)!.GetValue(window)!).Count != 1)
             throw new Exception("The dropped file did not produce a source and initial cutting frame.");
+        if ((bool)type.GetField("_hasVideo", flags)!.GetValue(window)!)
+        {
+            var duration = (double)type.GetField("_duration", flags)!.GetValue(window)!;
+            var preview = (Task)type.GetMethod("UpdateVideoFramesAsync", flags)!.Invoke(window, [0d, duration])!;
+            var previewFrame = new DispatcherFrame();
+            var previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            previewTimer.Tick += (_, _) => { if (preview.IsCompleted || DateTime.UtcNow > deadline) previewFrame.Continue = false; };
+            previewTimer.Start(); Dispatcher.PushFrame(previewFrame); previewTimer.Stop();
+            if (!preview.IsCompleted) throw new TimeoutException("Video preview took too long.");
+            preview.GetAwaiter().GetResult();
+            if (((Image)window.FindName("FirstFrameImage")).Source is null || ((Image)window.FindName("LastFrameImage")).Source is null)
+                throw new Exception("The source video did not produce both preview images.");
+            var firstImage = (Image)window.FindName("FirstFrameImage");
+            var lastImage = (Image)window.FindName("LastFrameImage");
+            var stillImage = (Image)window.FindName("VideoStillImage");
+            var previous = firstImage.Source;
+            var clips = (IList)type.GetField("_clips", flags)!.GetValue(window)!;
+            var originalClip = (CutClip)clips[0]!;
+            var secondClip = new CutClip("second", 1, Math.Min(3, duration), Brushes.Blue);
+            clips.Add(secondClip);
+            ((Expander)window.FindName("VideoExpander")).IsExpanded = true;
+            type.GetMethod("SelectClip", flags)!.Invoke(window, [secondClip]);
+            var selectionFrame = new DispatcherFrame();
+            var selectionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+            var selectionDeadline = DateTime.UtcNow.AddSeconds(30);
+            selectionTimer.Tick += (_, _) => { if ((firstImage.Source is not null && lastImage.Source is not null) || DateTime.UtcNow > selectionDeadline) selectionFrame.Continue = false; };
+            selectionTimer.Start(); Dispatcher.PushFrame(selectionFrame); selectionTimer.Stop();
+            if (firstImage.Source is null || lastImage.Source is null || firstImage.Source == previous || stillImage.Source != firstImage.Source || !secondClip.IsSelected || originalClip.IsSelected)
+                throw new Exception("Selecting a different frame did not refresh its still and boundary images or selected state.");
+            Console.WriteLine("The first and last video preview images were decoded successfully.");
+            Console.WriteLine("Selecting another frame updated its still image, boundary images, and selected state.");
+        }
         Console.WriteLine("Valid file-drop data loaded the real video; multiple and unsupported files were rejected.");
     }
 }

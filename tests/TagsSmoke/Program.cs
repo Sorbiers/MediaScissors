@@ -38,13 +38,27 @@ try
     var video = Path.Combine(directory, "video.mp4");
     var cut = Path.Combine(directory, "cut.mp4");
     var art = Path.Combine(directory, "art.mp3");
-    await Tool("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=4", "-f", "lavfi", "-i", "sine=frequency=400:duration=4", "-c:v", "libx264", "-c:a", "aac", "-shortest", video);
+    await Tool("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=4", "-f", "lavfi", "-i", "sine=frequency=400:duration=4", "-metadata", "comment=source-private", "-c:v", "libx264", "-c:a", "aac", "-shortest", video);
     if (!await AudioTools.HasVideoAsync(video) || await AudioTools.HasVideoAsync(source)) throw new Exception("Video detection failed.");
     var first = await AudioTools.ReadVideoFrameAsync(video, 1);
     var last = await AudioTools.ReadVideoFrameAsync(video, 2.8);
     if (first.Length < 100 || last.Length < 100 || first.SequenceEqual(last)) throw new Exception("Boundary frame extraction failed.");
-    await AudioTools.ExportVideoAsync(video, cut, 1, 3);
+    // A seek between the last video frame and the audio/container end must not fail the JPEG encoder.
+    await AudioTools.ReadVideoFrameAsync(video, 3.96);
+    if ((await AudioTools.ReadVideoFrameAsync(video, 3.84)).Length == 0) throw new Exception("Could not retrieve a frame near the video end.");
+    if (args.Length == 1)
+    {
+        var actualDuration = await AudioTools.GetDurationAsync(args[0]);
+        await AudioTools.ReadVideoFrameAsync(args[0], actualDuration - .04);
+        if ((await AudioTools.ReadVideoFrameAsync(args[0], actualDuration - .08)).Length == 0) throw new Exception("Could not retrieve a frame near the supplied video end.");
+        Console.WriteLine("Supplied video end-of-file preview passed.");
+    }
+    await AudioTools.ExportVideoAsync(video, cut, 1, 3, new("Привіт, світ!", 64000, 400000, Overwrite: false));
     if (Math.Abs(await AudioTools.GetDurationAsync(cut) - 2) > .2 || !await AudioTools.HasVideoAsync(cut)) throw new Exception("Video fragment export failed.");
+    var videoProbe = await Tool("ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", cut);
+    if (!videoProbe.Contains("Привіт, світ!") || videoProbe.Contains("source-private")) throw new Exception("Video title or metadata stripping failed: " + videoProbe);
+    try { await AudioTools.ExportVideoAsync(video, cut, 1, 3, new(Overwrite: false)); throw new Exception("Video export unexpectedly overwrote an existing file."); }
+    catch (IOException) { }
     await AudioTools.ExportMp3Async(video, art, 1, 3, "64k", tags: new("Artwork test", "", ""), coverArt: true);
     var probe = await Tool("ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_disposition=attached_pic:format_tags", "-of", "json", art);
     var isVideo = await AudioTools.HasVideoAsync(art);

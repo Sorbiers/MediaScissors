@@ -42,7 +42,28 @@ internal static class Program
             Allowed(Key.Delete, false, ModifierKeys.None, true, first, null) ||
             Allowed(Key.Delete, false, ModifierKeys.None, false, null, null))
             throw new Exception("Delete key focus or state guard failed.");
+        var shortcut = type.GetMethod("CanUseFrameShortcut", BindingFlags.NonPublic | BindingFlags.Static)!;
+        bool Shortcut(Key key, bool repeat, ModifierKeys modifiers, bool busy, bool multiple, bool hasSource, CutClip? clip, IInputElement? focus) =>
+            (bool)shortcut.Invoke(null, [key, repeat, modifiers, busy, multiple, hasSource, clip, focus])!;
+        if (!Shortcut(Key.Insert, false, ModifierKeys.None, false, true, true, null, null) ||
+            !Shortcut(Key.Enter, false, ModifierKeys.None, false, true, true, first, null) ||
+            !Shortcut(Key.Space, false, ModifierKeys.None, false, true, true, first, null) ||
+            Shortcut(Key.Enter, false, ModifierKeys.None, false, true, true, null, null) ||
+            Shortcut(Key.Insert, false, ModifierKeys.None, false, false, true, first, null) ||
+            Shortcut(Key.Insert, false, ModifierKeys.None, false, true, false, first, null) ||
+            Shortcut(Key.Space, true, ModifierKeys.None, false, true, true, first, null) ||
+            Shortcut(Key.Insert, false, ModifierKeys.Control, false, true, true, first, null) ||
+            Shortcut(Key.Enter, false, ModifierKeys.None, false, true, true, first, new TextBox()) ||
+            Shortcut(Key.Space, false, ModifierKeys.None, false, true, true, first, new Button()) ||
+            Shortcut(Key.Enter, false, ModifierKeys.None, false, true, true, first, new ComboBox()))
+            throw new Exception("Multiple-mode shortcuts ignored their focus or state guards.");
         using var source = new HwndSource(new HwndSourceParameters("Audio Cutter delete test") { Width = 1, Height = 1, WindowStyle = 0 });
+        var insert = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Insert) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        type.GetMethod("Window_PreviewKeyDown", flags)!.Invoke(window, [window, insert]);
+        if (!insert.Handled || clips.Count != 3 || clips[2].Start != 2 || clips[2].End != 7)
+            throw new Exception("Insert did not add a frame in the first available gap.");
+        clips.RemoveAt(2);
+        type.GetMethod("SelectClip", flags)!.Invoke(window, [first]);
         var key = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Delete) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
         type.GetMethod("Window_PreviewKeyDown", flags)!.Invoke(window, [window, key]);
         if (!key.Handled || clips.Count != 1 || clips[0] != second || type.GetField("_activeClip", flags)!.GetValue(window) != second)

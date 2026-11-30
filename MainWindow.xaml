@@ -10,6 +10,7 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
@@ -32,7 +33,16 @@
         <StackPanel Margin="0,8,0,0"><TextBlock x:Name="ComfyModels" Foreground="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,5" /><TextBox x:Name="ComfyPrompt" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="90" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" /></StackPanel>
       </Expander>
     </Border>
-    <Border Grid.Row="2" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,16">
+    <Border x:Name="VideoPanel" Grid.Row="2" Visibility="Collapsed" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+      <Expander x:Name="VideoExpander" Header="Video preview and boundary frames" Foreground="#DDEBE8" Expanded="VideoExpander_Expanded">
+        <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,8,0"><TextBlock Text="PLAYBACK" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Grid><Image x:Name="VideoImage" Stretch="Uniform" /><Image x:Name="VideoStillImage" Stretch="Uniform" /></Grid></Border></StackPanel>
+          <StackPanel Grid.Column="1" Margin="4,0"><TextBlock Text="FIRST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Image x:Name="FirstFrameImage" Stretch="Uniform" /></Border></StackPanel>
+          <StackPanel Grid.Column="2" Margin="8,0,0,0"><TextBlock Text="LAST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Image x:Name="LastFrameImage" Stretch="Uniform" /></Border></StackPanel>
+        </Grid>
+      </Expander>
+    </Border>
+    <Border Grid.Row="3" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,16">
       <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
         <Grid Column="0">
@@ -61,13 +71,13 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="3">
-      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+    <Grid Grid.Row="4">
+      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
       <Border Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="15">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="10" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="18" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="8" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <Button x:Name="PlayButton" Content="▶  Play" Click="Play_Click" IsEnabled="False" />
-          <Button x:Name="PlaySelectionButton" Grid.Column="2" Content="▶  Play selected" Click="PlaySelected_Click" IsEnabled="False" />
+          <Button x:Name="PlaySelectionButton" Grid.Column="2" Content="▶  Play selected" Click="PlaySelected_Click" IsEnabled="False" ToolTip="In Multiple mode, Enter or Space plays or stops the selected frame when a text field or button is not focused." />
           <TextBlock Grid.Column="4" Text="MP3 quality" VerticalAlignment="Center" Foreground="{StaticResource MutedText}" />
           <ComboBox x:Name="BitrateBox" Grid.Column="6" Width="160" SelectedIndex="5">
             <ComboBoxItem Content="32 kbps" Tag="32k" /><ComboBoxItem Content="48 kbps" Tag="48k" /><ComboBoxItem Content="64 kbps" Tag="64k" /><ComboBoxItem Content="96 kbps" Tag="96k" /><ComboBoxItem Content="128 kbps" Tag="128k" /><ComboBoxItem Content="192 kbps" Tag="192k" /><ComboBoxItem Content="256 kbps" Tag="256k" /><ComboBoxItem Content="320 kbps" Tag="320k" />
@@ -77,22 +87,13 @@
         </Grid>
       </Border>
 
-      <Border x:Name="VideoPanel" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,12,0,0">
-        <Expander x:Name="VideoExpander" Header="Video preview and boundary frames" Foreground="#DDEBE8" Expanded="VideoExpander_Expanded">
-          <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-            <StackPanel Margin="0,0,8,0"><TextBlock Text="PLAYBACK" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Image x:Name="VideoImage" Stretch="Uniform" /></Border></StackPanel>
-            <StackPanel Grid.Column="1" Margin="4,0"><TextBlock Text="FIRST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Image x:Name="FirstFrameImage" Stretch="Uniform" /></Border></StackPanel>
-            <StackPanel Grid.Column="2" Margin="8,0,0,0"><TextBlock Text="LAST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Image x:Name="LastFrameImage" Stretch="Uniform" /></Border></StackPanel>
-          </Grid>
-        </Expander>
-      </Border>
-      <Border x:Name="MultiplePanel" Grid.Row="2" Visibility="Collapsed" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="15" Margin="0,12,0,0">
+      <Border x:Name="MultiplePanel" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="15" Margin="0,12,0,0">
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <TextBlock Text="CUTTING WINDOWS" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="+ Add" Click="AddClip_Click" Background="#175D57" BorderBrush="#55D6BE" />
+            <Button Grid.Column="1" Content="+ Add" Click="AddClip_Click" Background="#175D57" BorderBrush="#55D6BE" ToolTip="Add a frame in an empty gap (Insert)." />
           </Grid>
           <Grid Grid.Row="1" Margin="0,12,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="20" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -109,18 +110,19 @@
             <ItemsControl x:Name="ClipList">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Border BorderBrush="#303944" BorderThickness="0,1,0,0" Padding="5,9,8,9" Margin="0,0,6,0" Tag="{Binding}" MouseLeftButtonDown="ClipRow_Click">
-                    <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="Transparent" /><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#26323D" /></Trigger></Style.Triggers></Style></Border.Style>
+                  <Border Padding="5,9,8,9" Margin="0,0,6,0" Tag="{Binding}" MouseLeftButtonDown="ClipRow_Click">
+                    <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="#303944" /><Setter Property="BorderThickness" Value="0,1,0,0" /><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#26323D" /></Trigger><DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Background" Value="#30424B" /><Setter Property="BorderBrush" Value="#A3EFE0" /><Setter Property="BorderThickness" Value="2,1,0,1" /></DataTrigger></Style.Triggers></Style></Border.Style>
                     <Grid>
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /><ColumnDefinition Width="145" /><ColumnDefinition Width="85" /><ColumnDefinition Width="72" /><ColumnDefinition Width="65" /><ColumnDefinition Width="65" /><ColumnDefinition Width="74" /></Grid.ColumnDefinitions>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /><ColumnDefinition Width="145" /><ColumnDefinition Width="85" /><ColumnDefinition Width="72" /><ColumnDefinition Width="65" /><ColumnDefinition Width="82" /><ColumnDefinition Width="65" /><ColumnDefinition Width="74" /></Grid.ColumnDefinitions>
                       <Border Width="14" Height="14" CornerRadius="7" Background="{Binding Brush}" VerticalAlignment="Center" />
                       <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,10,0" />
                       <TextBlock Grid.Column="2" Text="{Binding RangeText}" Foreground="#C3D0D8" FontFamily="Consolas" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="3" Text="{Binding LengthText}" Foreground="{StaticResource Accent}" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right" />
                       <Button Grid.Column="4" Content="Select" Tag="{Binding}" Click="SelectClip_Click" Padding="7,5" Margin="8,0,0,0" />
                       <Button Grid.Column="5" Content="{Binding PlayLabel}" Tag="{Binding}" Click="PlayClip_Click" Padding="7,5" Margin="8,0,0,0" />
-                      <Button Grid.Column="6" Content="Save" Tag="{Binding}" Click="SaveClip_Click" Padding="9,5" Margin="8,0,0,0" />
-                      <Button Grid.Column="7" Content="Remove" Tag="{Binding}" Click="RemoveClip_Click" Padding="9,5" Margin="8,0,0,0" Background="#3D2830" BorderBrush="#6A3A46" />
+                      <Button Grid.Column="6" Content="Edit tags" Tag="{Binding}" Click="EditTags_Click" Padding="7,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="7" Content="Save" Tag="{Binding}" Click="SaveClip_Click" Padding="9,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="8" Content="Remove" Tag="{Binding}" Click="RemoveClip_Click" Padding="9,5" Margin="8,0,0,0" Background="#3D2830" BorderBrush="#6A3A46" />
                     </Grid>
                   </Border>
                 </DataTemplate>
@@ -131,7 +133,7 @@
       </Border>
     </Grid>
 
-    <Border Grid.Row="4" Margin="0,16,0,0" Background="#151B21" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+    <Border Grid.Row="5" Margin="0,16,0,0" Background="#151B21" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
         <TextBlock x:Name="StatusLabel" Text="Ready" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         <StackPanel Grid.Column="1" Orientation="Horizontal">

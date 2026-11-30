@@ -10,6 +10,7 @@ namespace AudioCutter;
 public static class AudioTools
 {
     public sealed record TrackTags(string? Title = null, string? Artist = null, string? Album = null);
+    public sealed record VideoExportOptions(string? Title = null, long? AudioBitrate = null, long? VideoBitrate = null, bool Overwrite = true);
     public static async Task<bool> HasVideoAsync(string input)
     {
         var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=index:stream_disposition=attached_pic", "-of", "json", input]);
@@ -19,16 +20,21 @@ public static class AudioTools
     }
 
     public static Task<byte[]> ReadVideoFrameAsync(string input, double time) => RunBinaryAsync("ffmpeg",
-        ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", Math.Max(0, time).ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=640:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]);
+        ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", Math.Max(0, time).ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=640:-2:out_range=pc,format=yuvj420p", "-color_range", "pc", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]);
 
-    public static async Task ExportVideoAsync(string input, string output, double start, double end)
+    public static async Task ExportVideoAsync(string input, string output, double start, double end, VideoExportOptions? options = null)
     {
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, $".audio-cutter-{Guid.NewGuid():N}.mp4");
         try
         {
-            var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.######", CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temporary };
+            var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.######", CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", "medium" };
+            if (options?.VideoBitrate is > 0) arguments.AddRange(["-b:v", options.VideoBitrate.Value.ToString(CultureInfo.InvariantCulture)]);
+            else arguments.AddRange(["-crf", "18"]);
+            arguments.AddRange(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", options?.AudioBitrate is > 0 ? options.AudioBitrate.Value.ToString(CultureInfo.InvariantCulture) : "192k"]);
+            if (!string.IsNullOrWhiteSpace(options?.Title)) arguments.AddRange(["-metadata", "title=" + options.Title]);
+            arguments.AddRange(["-movflags", "+faststart", temporary]);
             await RunTextAsync("ffmpeg", arguments);
-            File.Move(temporary, output, overwrite: true);
+            File.Move(temporary, output, overwrite: options?.Overwrite ?? true);
         }
         finally { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
@@ -78,6 +84,17 @@ public static class AudioTools
     public static async Task<long?> GetAudioBitrateAsync(string input)
     {
         var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=bit_rate", "-of", "json", input]);
+        using var json = JsonDocument.Parse(output);
+        if (json.RootElement.TryGetProperty("streams", out var streams) && streams.GetArrayLength() > 0 &&
+            streams[0].TryGetProperty("bit_rate", out var value) &&
+            long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var bitrate) && bitrate > 0)
+            return bitrate;
+        return null;
+    }
+
+    public static async Task<long?> GetVideoBitrateAsync(string input)
+    {
+        var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=bit_rate", "-of", "json", input]);
         using var json = JsonDocument.Parse(output);
         if (json.RootElement.TryGetProperty("streams", out var streams) && streams.GetArrayLength() > 0 &&
             streams[0].TryGetProperty("bit_rate", out var value) &&

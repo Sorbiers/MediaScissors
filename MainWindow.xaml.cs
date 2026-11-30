@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         Waveform.ClipSaveRequested += async clip => { SelectClip(clip); await SaveClipAsync(clip, forceDialog: true); };
         Waveform.ClipRemoveRequested += RemoveClip;
         Waveform.ClipVideoSaveRequested += async clip => { SelectClip(clip); await SaveVideoAsync(clip); };
+        Waveform.ClipEditCompleted += clip => { if (clip == _activeClip) RefreshSelectionPreview(); };
         _videoDrawing.Player = _player;
         _videoDrawing.Rect = new Rect(0, 0, 16, 9);
         VideoImage.Source = new DrawingImage(_videoDrawing);
@@ -156,7 +157,7 @@ public partial class MainWindow : Window
             _sourceSampleRate = sampleRateTask.Result;
             _hasVideo = videoTask.Result;
             ++_previewGeneration;
-            FirstFrameImage.Source = LastFrameImage.Source = null;
+            VideoStillImage.Source = FirstFrameImage.Source = LastFrameImage.Source = null;
             VideoPanel.Visibility = _hasVideo ? Visibility.Visible : Visibility.Collapsed;
             Waveform.CanSaveVideo = _hasVideo;
             var metadata = metadataTask.Result;
@@ -211,6 +212,7 @@ public partial class MainWindow : Window
         _player.Position = TimeSpan.FromSeconds(start);
         _player.Play();
         _isPlaying = true;
+        VideoStillImage.Visibility = Visibility.Collapsed;
         PlayButton.Content = "■  Stop";
         UpdateSelectedPlaybackButton();
         _playbackTimer.Start();
@@ -232,21 +234,26 @@ public partial class MainWindow : Window
         if (!_hasVideo || _sourceFile is null) return;
         var generation = ++_previewGeneration;
         var source = _sourceFile;
-        FirstFrameImage.Source = LastFrameImage.Source = null;
+        VideoStillImage.Source = FirstFrameImage.Source = LastFrameImage.Source = null;
         try
         {
             var first = AudioTools.ReadVideoFrameAsync(source, start);
             var last = AudioTools.ReadVideoFrameAsync(source, Math.Max(start, end - .04));
             await Task.WhenAll(first, last);
             var lastBytes = last.Result;
-            if (lastBytes.Length == 0) lastBytes = await AudioTools.ReadVideoFrameAsync(source, Math.Max(start, end - .5));
+            for (var offset = .08; lastBytes.Length == 0 && offset <= .64; offset *= 2)
+            {
+                var time = Math.Max(start, end - offset);
+                lastBytes = await AudioTools.ReadVideoFrameAsync(source, time);
+                if (time == start) break;
+            }
             if (generation != _previewGeneration) return;
-            FirstFrameImage.Source = DecodeImage(first.Result);
+            VideoStillImage.Source = FirstFrameImage.Source = DecodeImage(first.Result);
             LastFrameImage.Source = DecodeImage(lastBytes);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or NotSupportedException)
         {
-            if (generation == _previewGeneration) StatusLabel.Text = "Could not load video preview frames: " + exception.Message;
+            if (generation == _previewGeneration) StatusLabel.Text = "Could not load video preview frames: " + exception.Message.Split('\n', '\r')[0];
         }
     }
 
@@ -280,6 +287,7 @@ public partial class MainWindow : Window
         }
         else _player.Pause();
         _isPlaying = false;
+        VideoStillImage.Visibility = Visibility.Visible;
         if (_playingClip is not null) _playingClip.IsPlaying = false;
         _playingClip = null;
         PlayButton.Content = "▶  Play";
@@ -317,6 +325,7 @@ public partial class MainWindow : Window
         var multiple = MultipleToggle.IsChecked == true;
         MultiplePanel.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
         if (SaveAllButton is not null) SaveAllButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
+        if (EditTagsButton is not null) EditTagsButton.Visibility = multiple ? Visibility.Collapsed : Visibility.Visible;
         if (!multiple && _clips.Count == 0 && _sourceFile is not null)
         {
             var clip = NewClip(Path.GetFileNameWithoutExtension(_sourceFile), 0, _duration);
@@ -335,14 +344,18 @@ public partial class MainWindow : Window
 
     private void AddClip_Click(object sender, RoutedEventArgs e)
     {
-        if (_sourceFile is null) return;
-        var span = _clips.Count == 0 && MultipleToggle.IsChecked != true ? _duration : Math.Min(5, _duration);
-        var start = _activeClip is null ? 0 : Math.Min(_activeClip.End, Math.Max(0, _duration - span));
-        var clip = NewClip($"{Path.GetFileNameWithoutExtension(_sourceFile)}_{_clips.Count + 1:00}", start, Math.Min(_duration, start + span));
-        _clips.Add(clip);
+        if (_sourceFile is null || _isBusy) return;
+        (double Start, double End)? range = _clips.Count == 0 && MultipleToggle.IsChecked != true
+            ? (0, _duration)
+            : FramePlacement.FindGap(_duration, _clips.Select(clip => (clip.Start, clip.End)), _activeClip?.End);
+        if (range is null) { StatusLabel.Text = "No empty space large enough for a new cutting window."; return; }
+        var clip = NewClip($"{Path.GetFileNameWithoutExtension(_sourceFile)}_{_clips.Count + 1:00}", range.Value.Start, range.Value.End);
+        var index = 0;
+        while (index < _clips.Count && _clips[index].Start <= clip.Start) index++;
+        _clips.Insert(index, clip);
         SelectClip(clip);
         RefreshWaveform();
-        StatusLabel.Text = "Added a cutting window. Drag it in the waveform to position it.";
+        StatusLabel.Text = "Added a cutting window in the available space.";
     }
 
     private async void AutoSplit_Click(object sender, RoutedEventArgs e)
@@ -447,11 +460,26 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (!CanDeleteFrame(e.Key, e.IsRepeat, Keyboard.Modifiers, _isBusy,
-            _activeClip, Keyboard.FocusedElement)) return;
-        RemoveClip(_activeClip!);
+        var focus = Keyboard.FocusedElement;
+        if (CanDeleteFrame(e.Key, e.IsRepeat, Keyboard.Modifiers, _isBusy, _activeClip, focus))
+        {
+            RemoveClip(_activeClip!);
+            e.Handled = true;
+            return;
+        }
+        if (!CanUseFrameShortcut(e.Key, e.IsRepeat, Keyboard.Modifiers, _isBusy,
+            MultipleToggle.IsChecked == true, _sourceFile is not null, _activeClip, focus)) return;
+        if (e.Key == Key.Insert) AddClip_Click(this, new RoutedEventArgs());
+        else PlayOrStopClip(_activeClip!);
         e.Handled = true;
     }
+
+    private static bool CanUseFrameShortcut(Key key, bool isRepeat, ModifierKeys modifiers, bool busy,
+        bool multiple, bool hasSource, CutClip? active, IInputElement? focused) =>
+        !isRepeat && modifiers == ModifierKeys.None && !busy && multiple && hasSource &&
+        focused is not TextBoxBase && focused is not PasswordBox && focused is not ButtonBase &&
+        focused is not ComboBox && focused is not Slider && focused is not MenuItem &&
+        (key == Key.Insert || ((key == Key.Enter || key == Key.Space) && active is not null));
 
     private static bool CanDeleteFrame(Key key, bool isRepeat, ModifierKeys modifiers, bool busy,
         CutClip? active, IInputElement? focused) =>
@@ -552,10 +580,24 @@ public partial class MainWindow : Window
 
     private void SelectClip(CutClip? clip)
     {
+        if (_activeClip is not null && _activeClip != clip) _activeClip.IsSelected = false;
         _activeClip = clip;
+        if (clip is not null) clip.IsSelected = true;
         Waveform.SetActiveClip(clip);
         UpdateSelectedPlaybackButton();
         UpdateSelectionText();
+        if (clip is null)
+        {
+            ++_previewGeneration;
+            VideoStillImage.Source = FirstFrameImage.Source = LastFrameImage.Source = null;
+        }
+        else RefreshSelectionPreview();
+    }
+
+    private void RefreshSelectionPreview()
+    {
+        if (_hasVideo && VideoExpander.IsExpanded && _activeClip is not null)
+            _ = UpdateVideoFramesAsync(_activeClip.Start, _activeClip.End);
     }
 
     private void UpdateSelectedPlaybackButton()
@@ -660,8 +702,10 @@ public partial class MainWindow : Window
 
     private void EditTags_Click(object sender, RoutedEventArgs e)
     {
-        if (_activeClip is null || _isBusy) return;
-        var clip = _activeClip;
+        if (_isBusy) return;
+        var clip = (sender as FrameworkElement)?.Tag as CutClip ?? _activeClip;
+        if (clip is null) return;
+        SelectClip(clip);
         var originalTitle = clip.Title ?? "";
         var dialog = new TagsWindow(EffectiveTags(clip)) { Owner = this };
         if (dialog.ShowDialog() != true) return;
@@ -715,6 +759,7 @@ public partial class MainWindow : Window
         PlayButton.IsEnabled = enabled && _sourceFile is not null;
         MultipleToggle.IsEnabled = enabled;
         SaveSelectedButton.IsEnabled = enabled && _activeClip is not null;
+        EditTagsButton.IsEnabled = enabled && _activeClip is not null;
         SaveAllButton.IsEnabled = enabled && _sourceFile is not null && _clips.Count > 0;
         RestoreSelectionButton.IsEnabled = enabled && _sourceFile is not null;
         PlaySelectionButton.IsEnabled = enabled && _activeClip is not null;

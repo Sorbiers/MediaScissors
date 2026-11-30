@@ -21,6 +21,7 @@ public sealed class WaveformView : FrameworkElement
     private double _dragOriginTime;
     private double _originalStart;
     private double _originalEnd;
+    private bool _repositionedOnMouseDown;
     private double _duration;
     private double _viewStart;
     private double _viewLength;
@@ -54,6 +55,7 @@ public sealed class WaveformView : FrameworkElement
     public event Action<CutClip>? ClipSaveRequested;
     public event Action<CutClip>? ClipRemoveRequested;
     public event Action<CutClip>? ClipVideoSaveRequested;
+    public event Action<CutClip>? ClipEditCompleted;
     public bool CanSaveVideo { get; set; }
 
     public void Zoom(double factor, double anchor = .5)
@@ -154,7 +156,7 @@ public sealed class WaveformView : FrameworkElement
         if (x2 <= x1) return;
         var color = ((SolidColorBrush)clip.Brush).Color;
         var fill = new SolidColorBrush(Color.FromArgb(active ? (byte)72 : (byte)38, color.R, color.G, color.B));
-        var pen = new Pen(clip.Brush, active ? 2 : 1);
+        var pen = new Pen(active ? Brushes.White : clip.Brush, active ? 3 : 1);
         context.DrawRectangle(fill, null, new Rect(x1, 2, x2 - x1, Math.Max(0, ActualHeight - 4)));
         context.DrawLine(pen, new Point(x1, 2), new Point(x2, 2));
         context.DrawLine(pen, new Point(x1, ActualHeight - 2), new Point(x2, ActualHeight - 2));
@@ -176,6 +178,7 @@ public sealed class WaveformView : FrameworkElement
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (_clips.Count == 0 || Duration <= 0 || ActualWidth <= 0) return;
+        _repositionedOnMouseDown = false;
         Focus();
         var time = ToTime(e.GetPosition(this).X);
         if (e.ClickCount >= 2)
@@ -213,6 +216,7 @@ public sealed class WaveformView : FrameworkElement
             target = _active;
             var length = _active.Length;
             var start = Math.Clamp(time - length / 2, 0, Math.Max(0, Duration - length));
+            _repositionedOnMouseDown = start != _active.Start;
             _active.SetRange(start, Math.Min(Duration, start + length));
             RaiseChanged();
             _dragAction = DragAction.Move;
@@ -254,6 +258,8 @@ public sealed class WaveformView : FrameworkElement
         if (_dragAction == DragAction.None) return;
         _dragAction = DragAction.None;
         ReleaseMouseCapture();
+        if (_active is not null && (_repositionedOnMouseDown || _active.Start != _originalStart || _active.End != _originalEnd)) ClipEditCompleted?.Invoke(_active);
+        _repositionedOnMouseDown = false;
     }
 
     private CutClip? ClipAt(double time) => _active is not null && time >= _active.Start && time <= _active.End

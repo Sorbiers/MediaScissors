@@ -103,8 +103,9 @@ try {
         }
     }
     $distExe = Join-Path $distPath 'AudioCutter.exe'
-    $running = Get-Process -Name AudioCutter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $distExe }
-    if ($running -and -not $StageOnly) { throw 'Close Audio Cutter running from DIST before building.' }
+    $distCliExe = Join-Path $distPath 'AudioCutter.Cli.exe'
+    $running = Get-Process -Name AudioCutter,AudioCutter.Cli -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $distExe -or $_.Path -eq $distCliExe }
+    if ($running -and -not $StageOnly) { throw 'Close Audio Cutter or wait for the CLI running from DIST before building.' }
 
     New-Item -ItemType Directory -Path $stagePath -Force | Out-Null
     if ($Full) {
@@ -116,7 +117,25 @@ try {
         & dotnet publish (Join-Path $projectRoot 'AudioCutter.csproj') -c Release --self-contained false -o $stagePath -p:NuGetAudit=false
     }
     if ($LASTEXITCODE -ne 0) { throw 'Release publish failed; the existing DIST folder was not changed.' }
-    $required = @('AudioCutter.exe', 'ffmpeg.exe', 'ffprobe.exe', 'recognize_voice.py', 'install_gpu.bat', 'install_gpu.ps1')
+    $cliStage = Join-Path $stagePath '_cli-publish'
+    Write-Host 'Publishing the console application...'
+    if ($Full) {
+        & dotnet publish (Join-Path $projectRoot 'cli\AudioCutter.Cli.csproj') -c Release -r win-x64 --self-contained true -o $cliStage -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:NuGetAudit=false
+    }
+    else {
+        & dotnet publish (Join-Path $projectRoot 'cli\AudioCutter.Cli.csproj') -c Release --self-contained false -o $cliStage -p:NuGetAudit=false
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Console publish failed; the existing DIST folder was not changed.' }
+    $cliFiles = @('AudioCutter.Cli.exe')
+    if (-not $Full) { $cliFiles += @('AudioCutter.Cli.dll', 'AudioCutter.Cli.deps.json', 'AudioCutter.Cli.runtimeconfig.json') }
+    foreach ($name in $cliFiles) {
+        $path = Join-Path $cliStage $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Console publish is missing $name; DIST was not changed." }
+        Copy-Item -LiteralPath $path -Destination $stagePath
+    }
+    Remove-ContentsSafely $cliStage $stagePath
+    Remove-Item -LiteralPath $cliStage -Force
+    $required = @('AudioCutter.exe', 'AudioCutter.Cli.exe', 'ffmpeg.exe', 'ffprobe.exe', 'recognize_voice.py', 'install_gpu.bat', 'install_gpu.ps1')
     if (-not $Full) { $required += @('AudioCutter.dll', 'AudioCutter.runtimeconfig.json') }
     foreach ($name in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stagePath $name) -PathType Leaf)) { throw "Publish is missing $name; DIST was not changed." }

@@ -10,6 +10,7 @@ public sealed class CutClip : INotifyPropertyChanged
     private double _start;
     private double _end;
     private bool _isPlaying;
+    private bool _isSelected;
 
     public CutClip(string name, double start, double end, Brush brush)
     {
@@ -33,6 +34,11 @@ public sealed class CutClip : INotifyPropertyChanged
     public double Start => _start;
     public double End => _end;
     public double Length => Math.Max(0, _end - _start);
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set { if (_isSelected != value) { _isSelected = value; OnChanged(); } }
+    }
     public bool IsPlaying
     {
         get => _isPlaying;
