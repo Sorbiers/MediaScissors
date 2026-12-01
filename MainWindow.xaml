@@ -18,7 +18,10 @@
     <Grid Grid.Row="0" Margin="0,0,0,20">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
       <StackPanel>
-        <TextBlock Text="AUDIO CUTTER" FontSize="22" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="AUDIO CUTTER" FontSize="22" FontWeight="SemiBold" />
+          <TextBlock x:Name="AppVersionLabel" FontSize="12" Foreground="{StaticResource MutedText}" Margin="10,0,0,2" VerticalAlignment="Bottom" />
+        </StackPanel>
         <TextBlock x:Name="FileLabel" Text="Drop an MP3 or MP4 here, or load a file" Foreground="{StaticResource MutedText}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
         <TextBlock x:Name="SourceBitrateLabel" Text="Source audio bitrate: —" Foreground="{StaticResource MutedText}" Margin="0,3,0,0" />
       </StackPanel>

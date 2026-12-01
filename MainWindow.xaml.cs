@@ -46,6 +46,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var appVersion = typeof(App).Assembly.GetName().Version;
+        AppVersionLabel.Text = appVersion is null ? "" : $"v{appVersion.Major}.{appVersion.Minor}.{appVersion.Build}";
         LanguageBox.Items.Add(new ComboBoxItem { Content = "Auto language", Tag = "auto" });
         foreach (var (code, name) in LanguageCatalog.All.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
             LanguageBox.Items.Add(new ComboBoxItem { Content = name, Tag = code });

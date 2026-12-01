@@ -17,6 +17,9 @@ internal static class Program
         app.InitializeComponent();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var window = new MainWindow();
+        var version = typeof(App).Assembly.GetName().Version!;
+        if (((TextBlock)window.FindName("AppVersionLabel")).Text != $"v{version.Major}.{version.Minor}.{version.Build}")
+            throw new Exception("The app version was not displayed correctly.");
         var type = typeof(MainWindow);
         var staticFlags = BindingFlags.NonPublic | BindingFlags.Static;
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;
