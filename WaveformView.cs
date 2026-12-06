@@ -280,7 +280,7 @@ public sealed class WaveformView : FrameworkElement
         if (clip is null) return;
         Activate(clip);
         var menu = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.MousePoint };
-        var play = new MenuItem { Header = "Play fragment" };
+        var play = new MenuItem { Header = "Play segment" };
         var save = new MenuItem { Header = "Save as…" };
         var video = new MenuItem { Header = "Save as video…", IsEnabled = CanSaveVideo };
         var remove = new MenuItem { Header = "Remove frame" };

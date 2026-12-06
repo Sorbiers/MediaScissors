@@ -33,16 +33,23 @@
 
     <Border x:Name="ComfyPanel" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
       <Expander Header="ComfyUI prompt and models" IsExpanded="True" Foreground="#DDEBE8">
-        <StackPanel Margin="0,8,0,0"><TextBlock x:Name="ComfyModels" Foreground="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,5" /><TextBox x:Name="ComfyPrompt" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="90" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" /></StackPanel>
+        <StackPanel Margin="0,8,0,0">
+          <TextBlock x:Name="ComfyModels" Foreground="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,5" />
+          <TextBox x:Name="ComfyPrompt" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="90" MinHeight="48" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" />
+          <Thumb x:Name="ComfyResizeGrip" Style="{StaticResource PreviewResizeGrip}" DragDelta="ComfyResize_DragDelta" AutomationProperties.Name="Resize ComfyUI preview" />
+        </StackPanel>
       </Expander>
     </Border>
     <Border x:Name="VideoPanel" Grid.Row="2" Visibility="Collapsed" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
       <Expander x:Name="VideoExpander" Header="Video preview and boundary frames" Foreground="#DDEBE8" Expanded="VideoExpander_Expanded">
-        <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-          <StackPanel Margin="0,0,8,0"><TextBlock Text="PLAYBACK" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Grid><Image x:Name="VideoImage" Stretch="Uniform" /><Image x:Name="VideoStillImage" Stretch="Uniform" /></Grid></Border></StackPanel>
-          <StackPanel Grid.Column="1" Margin="4,0"><TextBlock Text="FIRST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Image x:Name="FirstFrameImage" Stretch="Uniform" /></Border></StackPanel>
-          <StackPanel Grid.Column="2" Margin="8,0,0,0"><TextBlock Text="LAST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border Height="130" Background="#0D1217"><Image x:Name="LastFrameImage" Stretch="Uniform" /></Border></StackPanel>
-        </Grid>
+        <StackPanel>
+          <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,8,0"><TextBlock Text="PLAYBACK" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="VideoPlaybackFrame" Height="130" Background="#0D1217"><Grid><Image x:Name="VideoImage" Stretch="Uniform" /><Image x:Name="VideoStillImage" Stretch="Uniform" /></Grid></Border></StackPanel>
+            <StackPanel Grid.Column="1" Margin="4,0"><TextBlock Text="FIRST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="FirstVideoFrame" Height="{Binding Height, ElementName=VideoPlaybackFrame}" Background="#0D1217"><Image x:Name="FirstFrameImage" Stretch="Uniform" /></Border></StackPanel>
+            <StackPanel Grid.Column="2" Margin="8,0,0,0"><TextBlock Text="LAST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="LastVideoFrame" Height="{Binding Height, ElementName=VideoPlaybackFrame}" Background="#0D1217"><Image x:Name="LastFrameImage" Stretch="Uniform" /></Border></StackPanel>
+          </Grid>
+          <Thumb x:Name="VideoResizeGrip" Style="{StaticResource PreviewResizeGrip}" DragDelta="VideoResize_DragDelta" AutomationProperties.Name="Resize video preview" />
+        </StackPanel>
       </Expander>
     </Border>
     <Border Grid.Row="3" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,16">
@@ -74,15 +81,15 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="4">
+    <Grid x:Name="WorkArea" Grid.Row="4">
       <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
       <Border Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="15">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="10" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="18" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="8" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <Button x:Name="PlayButton" Content="▶  Play" Click="Play_Click" IsEnabled="False" />
-          <Button x:Name="PlaySelectionButton" Grid.Column="2" Content="▶  Play selected" Click="PlaySelected_Click" IsEnabled="False" ToolTip="In Multiple mode, Enter or Space plays or stops the selected frame when a text field or button is not focused." />
+          <Button x:Name="PlaySelectionButton" Grid.Column="2" Content="▶  Play current" Click="PlaySelected_Click" IsEnabled="False" ToolTip="Play or stop the current frame. In Multiple mode, Enter or Space also works when a text field or button is not focused." />
           <TextBlock Grid.Column="4" Text="MP3 quality" VerticalAlignment="Center" Foreground="{StaticResource MutedText}" />
-          <ComboBox x:Name="BitrateBox" Grid.Column="6" Width="160" SelectedIndex="5">
+          <ComboBox x:Name="BitrateBox" Grid.Column="6" Width="160" SelectedIndex="5" SelectionChanged="BitrateBox_SelectionChanged">
             <ComboBoxItem Content="32 kbps" Tag="32k" /><ComboBoxItem Content="48 kbps" Tag="48k" /><ComboBoxItem Content="64 kbps" Tag="64k" /><ComboBoxItem Content="96 kbps" Tag="96k" /><ComboBoxItem Content="128 kbps" Tag="128k" /><ComboBoxItem Content="192 kbps" Tag="192k" /><ComboBoxItem Content="256 kbps" Tag="256k" /><ComboBoxItem Content="320 kbps" Tag="320k" />
             <ComboBoxItem x:Name="SourceBitrateOption" Content="Source bitrate unavailable" IsEnabled="False" />
           </ComboBox>
@@ -94,9 +101,11 @@
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
           <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <TextBlock Text="CUTTING WINDOWS" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="+ Add" Click="AddClip_Click" Background="#175D57" BorderBrush="#55D6BE" ToolTip="Add a frame in an empty gap (Insert)." />
+            <CheckBox x:Name="SelectAllClips" Grid.Column="1" Content="Select all" Click="SelectAllClips_Click" Margin="0,0,12,0" ToolTip="Select frames for batch playback and saving." />
+            <Button x:Name="PlayAllSelectedButton" Grid.Column="2" Content="▶ Play all selected" Click="PlayAllSelected_Click" IsEnabled="False" Margin="0,0,8,0" />
+            <Button Grid.Column="3" Content="+ Add" Click="AddClip_Click" Background="#175D57" BorderBrush="#55D6BE" ToolTip="Add a frame in an empty gap (Insert)." />
           </Grid>
           <Grid Grid.Row="1" Margin="0,12,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="20" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -116,16 +125,19 @@
                   <Border Padding="5,9,8,9" Margin="0,0,6,0" Tag="{Binding}" MouseLeftButtonDown="ClipRow_Click">
                     <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="#303944" /><Setter Property="BorderThickness" Value="0,1,0,0" /><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#26323D" /></Trigger><DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Background" Value="#30424B" /><Setter Property="BorderBrush" Value="#A3EFE0" /><Setter Property="BorderThickness" Value="2,1,0,1" /></DataTrigger></Style.Triggers></Style></Border.Style>
                     <Grid>
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /><ColumnDefinition Width="145" /><ColumnDefinition Width="85" /><ColumnDefinition Width="72" /><ColumnDefinition Width="65" /><ColumnDefinition Width="82" /><ColumnDefinition Width="65" /><ColumnDefinition Width="74" /></Grid.ColumnDefinitions>
-                      <Border Width="14" Height="14" CornerRadius="7" Background="{Binding Brush}" VerticalAlignment="Center" />
-                      <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,10,0" />
-                      <TextBlock Grid.Column="2" Text="{Binding RangeText}" Foreground="#C3D0D8" FontFamily="Consolas" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="3" Text="{Binding LengthText}" Foreground="{StaticResource Accent}" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                      <Button Grid.Column="4" Content="Select" Tag="{Binding}" Click="SelectClip_Click" Padding="7,5" Margin="8,0,0,0" />
-                      <Button Grid.Column="5" Content="{Binding PlayLabel}" Tag="{Binding}" Click="PlayClip_Click" Padding="7,5" Margin="8,0,0,0" />
-                      <Button Grid.Column="6" Content="Edit tags" Tag="{Binding}" Click="EditTags_Click" Padding="7,5" Margin="8,0,0,0" />
-                      <Button Grid.Column="7" Content="Save" Tag="{Binding}" Click="SaveClip_Click" Padding="9,5" Margin="8,0,0,0" />
-                      <Button Grid.Column="8" Content="Remove" Tag="{Binding}" Click="RemoveClip_Click" Padding="9,5" Margin="8,0,0,0" Background="#3D2830" BorderBrush="#6A3A46" />
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="28" /><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /><ColumnDefinition Width="145" /><ColumnDefinition Width="85" /><ColumnDefinition Width="72" /><ColumnDefinition Width="65" /><ColumnDefinition Width="82" /><ColumnDefinition Width="65" /><ColumnDefinition Width="74" /></Grid.ColumnDefinitions>
+                      <CheckBox IsChecked="{Binding IncludeInPlayback, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Click="ClipIncluded_Click" ToolTip="Select this frame for batch playback and saving" AutomationProperties.Name="Select frame for playback and saving" />
+                      <Border Grid.Column="1" Width="14" Height="14" CornerRadius="7" Background="{Binding Brush}" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="2" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,10,0" />
+                      <TextBlock Grid.Column="3" Text="{Binding RangeText}" Foreground="#C3D0D8" FontFamily="Consolas" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="4" Text="{Binding LengthText}" Foreground="{StaticResource Accent}" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                      <Button Grid.Column="5" Tag="{Binding}" Click="SelectClip_Click" Padding="7,5" Margin="8,0,0,0" ToolTip="Make this the current frame">
+                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Content" Value="Select" /><Style.Triggers><DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Content" Value="Current" /><Setter Property="Foreground" Value="#A3EFE0" /><Setter Property="BorderBrush" Value="#55D6BE" /></DataTrigger></Style.Triggers></Style></Button.Style>
+                      </Button>
+                      <Button Grid.Column="6" Content="{Binding PlayLabel}" Tag="{Binding}" Click="PlayClip_Click" Padding="7,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="7" Content="Edit tags" Tag="{Binding}" Click="EditTags_Click" Padding="7,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="8" Content="Save" Tag="{Binding}" Click="SaveClip_Click" Padding="9,5" Margin="8,0,0,0" />
+                      <Button Grid.Column="9" Content="Remove" Tag="{Binding}" Click="RemoveClip_Click" Padding="9,5" Margin="8,0,0,0" Background="#3D2830" BorderBrush="#6A3A46" />
                     </Grid>
                   </Border>
                 </DataTemplate>
@@ -138,12 +150,15 @@
 
     <Border Grid.Row="5" Margin="0,16,0,0" Background="#151B21" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <TextBlock x:Name="StatusLabel" Text="Ready" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+          <TextBlock x:Name="StatusLabel" Text="Ready" Foreground="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="SelectionSummary" Text="Selected: 00:00.000 · MP3 ≈ 0 KB" Foreground="#B9D8D2" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" ToolTip="Estimated MP3 audio size at the selected bitrate. Tags, cover art and encoding overhead are not included." />
+        </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal">
           <Button x:Name="RestoreSelectionButton" Content="+ Add frame" Click="AddClip_Click" Margin="0,0,8,0" Visibility="Collapsed" />
           <Button x:Name="EditTagsButton" Content="Edit tags" Click="EditTags_Click" Margin="0,0,8,0" IsEnabled="False" />
-          <Button x:Name="SaveAllButton" Content="Save all" Click="SaveAll_Click" Margin="0,0,8,0" Visibility="Collapsed" IsEnabled="False" />
-          <Button x:Name="SaveSelectedButton" Content="Save selected" Click="SaveSelected_Click" Background="#175D57" BorderBrush="#55D6BE" IsEnabled="False" />
+          <Button x:Name="SaveSelectedButton" Content="Save selected (0)" Click="SaveSelected_Click" Margin="0,0,8,0" Background="#175D57" BorderBrush="#55D6BE" IsEnabled="False" />
+          <Button x:Name="SaveAllVideoButton" Content="Save selected (0) as video" Click="SaveAllVideo_Click" IsEnabled="False" />
         </StackPanel>
       </Grid>
     </Border>

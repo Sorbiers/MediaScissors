@@ -59,12 +59,22 @@ try
     if (!videoProbe.Contains("Привіт, світ!") || videoProbe.Contains("source-private")) throw new Exception("Video title or metadata stripping failed: " + videoProbe);
     try { await AudioTools.ExportVideoAsync(video, cut, 1, 3, new(Overwrite: false)); throw new Exception("Video export unexpectedly overwrote an existing file."); }
     catch (IOException) { }
+    var videoSentinel = Path.Combine(directory, "batch-video.mp4");
+    await File.WriteAllTextAsync(videoSentinel, "existing video sentinel");
+    var videoBatch = await BatchExport.SaveVideosAsync(video, directory,
+        [new("batch-video.mp4", 0, 1), new("batch-video.mp4", 2, 3)]);
+    if (videoBatch.Count != 2 || Path.GetFileName(videoBatch[0]) != "batch-video_002.mp4" ||
+        Path.GetFileName(videoBatch[1]) != "batch-video_003.mp4" || await File.ReadAllTextAsync(videoSentinel) != "existing video sentinel")
+        throw new Exception("Batch video names or overwrite protection failed.");
+    foreach (var output in videoBatch)
+        if (!await AudioTools.HasVideoAsync(output) || Math.Abs(await AudioTools.GetDurationAsync(output) - 1) > .2)
+            throw new Exception("Batch video fragment is invalid.");
     await AudioTools.ExportMp3Async(video, art, 1, 3, "64k", tags: new("Artwork test", "", ""), coverArt: true);
     var probe = await Tool("ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_disposition=attached_pic:format_tags", "-of", "json", art);
     var isVideo = await AudioTools.HasVideoAsync(art);
     var artDuration = await AudioTools.GetDurationAsync(art);
     if (!probe.Contains("\"attached_pic\": 1") || !probe.Contains("Artwork test") || isVideo || Math.Abs(artDuration - 2) > .2) throw new Exception($"MP3 cover art or duration failed (isVideo={isVideo}, duration={artDuration}): " + probe);
     Console.WriteLine("Single, batch, and disabled tags passed; source metadata was removed.");
-    Console.WriteLine("Video detection, boundary frames, video cutting, and MP3 cover art passed.");
+    Console.WriteLine("Video detection, boundary frames, single and batch video cutting, and MP3 cover art passed.");
 }
 finally { foreach (var file in Directory.EnumerateFiles(directory)) File.Delete(file); Directory.Delete(directory); }

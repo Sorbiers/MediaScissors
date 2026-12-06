@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private int? _sourceSampleRate;
     private CutClip? _activeClip;
     private CutClip? _playingClip;
+    private Queue<CutClip>? _playQueue;
     private double? _stopAt;
     private bool _isPlaying;
     private bool _isBusy;
@@ -66,7 +67,7 @@ public partial class MainWindow : Window
         VideoImage.Source = new DrawingImage(_videoDrawing);
         _playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
         _playbackTimer.Tick += PlaybackTimer_Tick;
-        _player.MediaEnded += (_, _) => StopPlayback();
+        _player.MediaEnded += (_, _) => AdvanceOrStopPlayback();
         _player.MediaOpened += (_, _) => { if (_player.NaturalVideoWidth > 0 && _player.NaturalVideoHeight > 0) _videoDrawing.Rect = new Rect(0, 0, _player.NaturalVideoWidth, _player.NaturalVideoHeight); };
         _player.MediaFailed += (_, e) => { StopPlayback(); ShowError("Playback failed.\n\n" + e.ErrorException.Message); };
         Loaded += MainWindow_Loaded;
@@ -204,9 +205,10 @@ public partial class MainWindow : Window
         PlayOrStopClip(_activeClip);
     }
 
-    private void StartPlayback(double start, double? stopAt, CutClip? clip = null)
+    private void StartPlayback(double start, double? stopAt, CutClip? clip = null, bool fromQueue = false)
     {
         if (_sourceFile is null) return;
+        if (!fromQueue) _playQueue = null;
         if (_playingClip is not null) _playingClip.IsPlaying = false;
         _playingClip = clip;
         if (_playingClip is not null) _playingClip.IsPlaying = true;
@@ -217,10 +219,43 @@ public partial class MainWindow : Window
         VideoStillImage.Visibility = Visibility.Collapsed;
         PlayButton.Content = "■  Stop";
         UpdateSelectedPlaybackButton();
+        UpdateBatchControls();
         _playbackTimer.Start();
         Waveform.SetPlaybackPosition(start);
         StatusLabel.Text = stopAt is null ? "Playing…" : "Playing selected fragment…";
         if (_hasVideo && VideoExpander.IsExpanded) _ = UpdateVideoFramesAsync(start, stopAt ?? _duration);
+    }
+
+    private void SelectAllClips_Click(object sender, RoutedEventArgs e)
+    {
+        var include = !_clips.All(clip => clip.IncludeInPlayback);
+        foreach (var clip in _clips) clip.IncludeInPlayback = include;
+        UpdateBatchControls();
+    }
+
+    private void ClipIncluded_Click(object sender, RoutedEventArgs e) => UpdateBatchControls();
+
+    private void PlayAllSelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _sourceFile is null) return;
+        if (_playQueue is not null) { StopPlayback(); return; }
+        var selected = _clips.Where(clip => clip.IncludeInPlayback).OrderBy(clip => clip.Start).ToArray();
+        if (selected.Length == 0) { StatusLabel.Text = "Select at least one frame to play."; return; }
+        _playQueue = new Queue<CutClip>(selected);
+        AdvanceOrStopPlayback();
+    }
+
+    private void AdvanceOrStopPlayback()
+    {
+        while (_playQueue is { Count: > 0 })
+        {
+            var clip = _playQueue.Dequeue();
+            if (!_clips.Contains(clip)) continue;
+            SelectClip(clip);
+            StartPlayback(clip.Start, clip.End, clip, fromQueue: true);
+            return;
+        }
+        StopPlayback();
     }
 
     private void VideoExpander_Expanded(object sender, RoutedEventArgs e)
@@ -229,6 +264,20 @@ public partial class MainWindow : Window
         var start = _isPlaying ? (_playingClip?.Start ?? 0) : (_activeClip?.Start ?? 0);
         var end = _isPlaying ? (_stopAt ?? _duration) : (_activeClip?.End ?? _duration);
         _ = UpdateVideoFramesAsync(start, end);
+    }
+
+    private void ComfyResize_DragDelta(object sender, DragDeltaEventArgs e) => ResizePreview(ComfyPrompt, e.VerticalChange, 48);
+    private void VideoResize_DragDelta(object sender, DragDeltaEventArgs e) => ResizePreview(VideoPlaybackFrame, e.VerticalChange, 60);
+
+    private void ResizePreview(FrameworkElement preview, double delta, double minimum)
+    {
+        if (!double.IsFinite(delta)) return;
+        var current = double.IsFinite(preview.Height) ? preview.Height : preview.ActualHeight;
+        var reserve = MultipleToggle.IsChecked == true ? 160d : 75d;
+        var pendingGrowth = Math.Max(0, current - preview.ActualHeight);
+        var available = Math.Max(0, WorkArea.ActualHeight - reserve - pendingGrowth);
+        var maximum = Math.Max(minimum, Math.Min(600, current + available));
+        preview.Height = Math.Clamp(current + delta, minimum, maximum);
     }
 
     private async Task UpdateVideoFramesAsync(double start, double end)
@@ -276,7 +325,7 @@ public partial class MainWindow : Window
         if (_stopAt is not null && position >= _stopAt.Value)
         {
             _player.Position = TimeSpan.FromSeconds(_stopAt.Value);
-            StopPlayback();
+            AdvanceOrStopPlayback();
         }
     }
 
@@ -289,6 +338,7 @@ public partial class MainWindow : Window
         }
         else _player.Pause();
         _isPlaying = false;
+        _playQueue = null;
         VideoStillImage.Visibility = Visibility.Visible;
         if (_playingClip is not null) _playingClip.IsPlaying = false;
         _playingClip = null;
@@ -296,6 +346,7 @@ public partial class MainWindow : Window
         UpdateSelectedPlaybackButton();
         _stopAt = null;
         _playbackTimer.Stop();
+        UpdateBatchControls();
         if (_sourceFile is not null && !_isBusy) StatusLabel.Text = "Ready";
     }
 
@@ -326,8 +377,8 @@ public partial class MainWindow : Window
     {
         var multiple = MultipleToggle.IsChecked == true;
         MultiplePanel.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
-        if (SaveAllButton is not null) SaveAllButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
         if (EditTagsButton is not null) EditTagsButton.Visibility = multiple ? Visibility.Collapsed : Visibility.Visible;
+        if (!multiple && _playQueue is not null) StopPlayback();
         if (!multiple && _clips.Count == 0 && _sourceFile is not null)
         {
             var clip = NewClip(Path.GetFileNameWithoutExtension(_sourceFile), 0, _duration);
@@ -444,7 +495,8 @@ public partial class MainWindow : Window
 
     private async void SaveSelected_Click(object sender, RoutedEventArgs e)
     {
-        if (_activeClip is not null) await SaveClipAsync(_activeClip);
+        if (MultipleToggle.IsChecked == true) SaveAll_Click(sender, e);
+        else if (_activeClip is not null) await SaveClipAsync(_activeClip);
     }
 
     private async void SaveClip_Click(object sender, RoutedEventArgs e)
@@ -501,11 +553,12 @@ public partial class MainWindow : Window
 
     private async void SaveAll_Click(object sender, RoutedEventArgs e)
     {
-        if (_sourceFile is null || _clips.Count == 0 || _isBusy) return;
+        var selected = ClipsForSave();
+        if (_sourceFile is null || selected.Length == 0 || _isBusy) return;
         var folder = ConfiguredSaveFolder();
         if (folder is null)
         {
-            var dialog = new OpenFolderDialog { Title = "Choose a folder for all MP3 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP3 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
             if (dialog.ShowDialog(this) != true) return;
             folder = dialog.FolderName;
         }
@@ -514,7 +567,7 @@ public partial class MainWindow : Window
         var quality = SelectedBitrate();
         var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
         var sampleRate = AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate);
-        var items = _clips.Select((clip, index) => new BatchExport.Item(FilenameFormatter.Format(clip.Name, index + 1, clip.Language, quality, _settings), clip.Start, clip.End, TagsFor(clip), AddVideoCover)).ToArray();
+        var items = selected.Select(clip => new BatchExport.Item(FilenameFormatter.Format(clip.Name, _clips.IndexOf(clip) + 1, clip.Language, quality, _settings), clip.Start, clip.End, TagsFor(clip), AddVideoCover)).ToArray();
         try
         {
             SetBusy(true, "Saving fragments…");
@@ -526,7 +579,37 @@ public partial class MainWindow : Window
         {
             ShowError($"Saved {exception.SavedCount} of {items.Length} files before an error. Remaining files were not saved. A partial file may remain.\n\n{exception.Message}");
         }
-        catch (Exception exception) { ShowError("Could not save all fragments.\n\n" + exception.Message); }
+        catch (Exception exception) { ShowError("Could not save selected fragments.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
+    }
+
+    private async void SaveAllVideo_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = ClipsForSave();
+        if (_sourceFile is null || !_hasVideo || selected.Length == 0 || _isBusy) return;
+        if (MultipleToggle.IsChecked != true && ConfiguredSaveFolder() is null) { await SaveVideoAsync(selected[0]); return; }
+        var folder = ConfiguredSaveFolder();
+        if (folder is null)
+        {
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP4 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
+            if (dialog.ShowDialog(this) != true) return;
+            folder = dialog.FolderName;
+        }
+        if (!Directory.Exists(folder)) { ShowError("The configured save folder is not available: " + folder); return; }
+        _lastSaveFolder = folder;
+        var quality = SelectedBitrate();
+        var items = selected.Select(clip => new BatchExport.VideoItem(
+            Path.ChangeExtension(FilenameFormatter.Format(clip.Name, _clips.IndexOf(clip) + 1, clip.Language, quality, _settings), ".mp4"), clip.Start, clip.End)).ToArray();
+        try
+        {
+            SetBusy(true, "Saving video fragments…");
+            var saved = await BatchExport.SaveVideosAsync(_sourceFile, folder, items,
+                (current, total, name) => StatusLabel.Text = $"Saving video {current} of {total}: {name}…");
+            StatusLabel.Text = $"Saved {saved.Count} MP4 files in {folder}";
+        }
+        catch (BatchExport.BatchExportException exception)
+        { ShowError($"Saved {exception.SavedCount} of {items.Length} videos before an error. Remaining files were not saved.\n\n{exception.Message}"); }
+        catch (Exception exception) { ShowError("Could not save selected video fragments.\n\n" + exception.Message); }
         finally { SetBusy(false); }
     }
 
@@ -605,7 +688,7 @@ public partial class MainWindow : Window
     private void UpdateSelectedPlaybackButton()
     {
         PlaySelectionButton.Content = _isPlaying && _playingClip is not null && _playingClip == _activeClip
-            ? "■  Stop selected" : "▶  Play selected";
+            ? "■  Stop current" : "▶  Play current";
     }
 
     private void SelectClip_Click(object sender, RoutedEventArgs e)
@@ -621,8 +704,8 @@ public partial class MainWindow : Window
 
     private void UpdateSelectionText()
     {
+        UpdateBatchControls();
         if (EditTagsButton is not null) EditTagsButton.IsEnabled = !_isBusy && _activeClip is not null;
-        if (SaveAllButton is not null) SaveAllButton.IsEnabled = !_isBusy && _sourceFile is not null && _clips.Count > 0;
         if (RestoreSelectionButton is not null)
         {
             RestoreSelectionButton.Visibility = _sourceFile is not null && _clips.Count == 0 && MultipleToggle.IsChecked != true
@@ -633,16 +716,39 @@ public partial class MainWindow : Window
         {
             SelectionTimeLabel.Text = "No cutting window";
             SelectionLengthLabel.Text = string.Empty;
-            SaveSelectedButton.IsEnabled = false;
             PlaySelectionButton.IsEnabled = false;
         }
         else
         {
             SelectionTimeLabel.Text = $"{TimeFormat.Short(_activeClip.Start)} – {TimeFormat.Short(_activeClip.End)}";
             SelectionLengthLabel.Text = TimeFormat.Short(_activeClip.Length);
-            SaveSelectedButton.IsEnabled = !_isBusy;
             PlaySelectionButton.IsEnabled = !_isBusy;
         }
+    }
+
+    private CutClip[] ClipsForSave() => MultipleToggle.IsChecked == true
+        ? _clips.Where(clip => clip.IncludeInPlayback).ToArray()
+        : _activeClip is null ? [] : [_activeClip];
+
+    private void UpdateBatchControls()
+    {
+        if (SelectAllClips is null || PlayAllSelectedButton is null || SaveAllVideoButton is null || SelectionSummary is null) return;
+        var selected = _clips.Count(clip => clip.IncludeInPlayback);
+        SelectAllClips.IsChecked = _clips.Count == 0 || selected == 0 ? false : selected == _clips.Count ? true : null;
+        SelectAllClips.IsEnabled = !_isBusy && _sourceFile is not null && _clips.Count > 0;
+        PlayAllSelectedButton.Content = _playQueue is null ? "▶ Play all selected" : "■ Stop all";
+        PlayAllSelectedButton.IsEnabled = !_isBusy && _sourceFile is not null && (_playQueue is not null || selected > 0);
+        var clips = ClipsForSave();
+        var saveCount = clips.Length;
+        var duration = clips.Sum(clip => clip.Length);
+        var kbps = int.Parse(SelectedBitrate()[..^1], CultureInfo.InvariantCulture);
+        var bytes = duration * kbps * 1000 / 8;
+        var size = bytes >= 1_000_000 ? $"{bytes / 1_000_000:0.##} MB" : $"{bytes / 1000:0.#} KB";
+        SelectionSummary.Text = $"Selected: {TimeFormat.Short(duration)} · MP3 ≈ {size}";
+        SaveSelectedButton.Content = $"Save selected ({saveCount})";
+        SaveAllVideoButton.Content = $"Save selected ({saveCount}) as video";
+        SaveSelectedButton.IsEnabled = !_isBusy && _sourceFile is not null && saveCount > 0;
+        SaveAllVideoButton.IsEnabled = !_isBusy && _sourceFile is not null && _hasVideo && saveCount > 0;
     }
 
     private CutClip NewClip(string name, double start, double end)
@@ -672,6 +778,8 @@ public partial class MainWindow : Window
     }
 
     private string SelectedBitrate() => (BitrateBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "192k";
+
+    private void BitrateBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateBatchControls();
 
     private AudioTools.TrackTags EffectiveTags(CutClip clip)
     {
@@ -760,9 +868,7 @@ public partial class MainWindow : Window
         SettingsButton.IsEnabled = enabled;
         PlayButton.IsEnabled = enabled && _sourceFile is not null;
         MultipleToggle.IsEnabled = enabled;
-        SaveSelectedButton.IsEnabled = enabled && _activeClip is not null;
         EditTagsButton.IsEnabled = enabled && _activeClip is not null;
-        SaveAllButton.IsEnabled = enabled && _sourceFile is not null && _clips.Count > 0;
         RestoreSelectionButton.IsEnabled = enabled && _sourceFile is not null;
         PlaySelectionButton.IsEnabled = enabled && _activeClip is not null;
         BitrateBox.IsEnabled = enabled;
@@ -772,6 +878,7 @@ public partial class MainWindow : Window
         ZoomScroll.IsEnabled = enabled;
         MultiplePanel.IsEnabled = enabled && _sourceFile is not null;
         Waveform.IsEnabled = enabled;
+        UpdateBatchControls();
     }
 
     private void ShowError(string message)

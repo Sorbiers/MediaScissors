@@ -11,6 +11,7 @@ public sealed class CutClip : INotifyPropertyChanged
     private double _end;
     private bool _isPlaying;
     private bool _isSelected;
+    private bool _includeInPlayback = true;
 
     public CutClip(string name, double start, double end, Brush brush)
     {
@@ -38,6 +39,11 @@ public sealed class CutClip : INotifyPropertyChanged
     {
         get => _isSelected;
         set { if (_isSelected != value) { _isSelected = value; OnChanged(); } }
+    }
+    public bool IncludeInPlayback
+    {
+        get => _includeInPlayback;
+        set { if (_includeInPlayback != value) { _includeInPlayback = value; OnChanged(); } }
     }
     public bool IsPlaying
     {

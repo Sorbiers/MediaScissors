@@ -29,16 +29,18 @@ Use `--pause 0.3` to set a minimum silence in seconds, `--language uk` to select
 ## Cutting and playback
 
 - Drag a frame or its colored edges to move or resize it. In **Multiple** mode, each frame has an editable name and its own controls. Select a row to bring an overlapping frame forward. Turning Multiple off keeps the first frame.
-- Double-click a frame to play it, or right-click it for **Play fragment**, **Save as**, and **Remove frame**. Press Delete to remove the selected frame when a text field is not focused.
+- Double-click a frame to play it, or right-click it for **Play segment**, **Save as**, and **Remove frame**. Press Delete to remove the current frame when a text field is not focused.
 - In Multiple mode, press **Insert** to add a frame, or **Enter** / **Space** to play or stop the selected frame. Shortcuts do not take over text fields or buttons. New frames use the gap after the selection, or the first available gap, with a minimum length of 20 ms and a maximum of 5 seconds. If no gap is large enough, no frame is added.
-- **Play** starts at the beginning; its button changes to **Stop** during playback. **Play selected** plays the chosen frame and can stop playback as well.
+- **Play** starts at the beginning; its button changes to **Stop** during playback. **Play current** plays or stops the active frame.
+- In Multiple mode, use the checkboxes to choose frames for batch playback and saving. **Play all selected** plays them in chronological order; press **Stop all** to stop the sequence.
+- The active row is marked **Current** independently of its checkbox. The footer shows the selected frames' combined duration and an estimated MP3 size at the chosen bitrate; tags, cover art and encoding overhead can make the files larger.
 - Use the mouse wheel or the − / + buttons to zoom, **Fit** to show the whole file, and the horizontal scrollbar or Shift + wheel to move around when zoomed.
-- **Save all** exports the frames together. The app avoids overwriting existing files when saving to a folder automatically.
+- **Save selected (N)** exports the checked frames as MP3; **Save selected (N) as video** exports them as MP4 when the source has video. In single mode both buttons operate on the current frame. The count updates as frames are checked, and batch exports avoid overwriting existing files.
 - **Auto split by pause** detects silence and creates frames around speech, retaining approximately 100 ms at clip boundaries. Set **Pause (s)** to `auto` for an estimated threshold or enter a minimum pause in seconds (0.001–86400). Splitting replaces existing frames.
 - **Recognize voice** uses the multilingual Whisper small model to fill frame names. Choose automatic language detection or one of its 99 supported languages. The ⓘ button shows model and last-run details. Review the results before saving; frames with no recognized text keep their names.
 - **Edit tags** edits the selected fragment's title, artist, and album. Recognized speech fills the title; changing it also updates the filename used by the naming options or mask.
-- For files containing a ComfyUI prompt graph, the app displays prompt text and model names found in the embedded metadata.
-- Expand **Video preview and boundary frames** for a live preview and the first and last frame of the played interval. Selecting or resizing a frame updates its still and boundary images. Right-click a waveform frame and choose **Save as video** to export it as MP4; video is re-encoded for accurate cuts.
+- For files containing a ComfyUI prompt graph, the app displays prompt text and model names found in the embedded metadata. Drag the handle below the prompt to change its height.
+- Expand **Video preview and boundary frames** for a live preview and the first and last frame of the played interval. Drag the handle below the images to resize them together. Selecting or resizing a frame updates its still and boundary images. Right-click a waveform frame and choose **Save as video** to export it as MP4; video is re-encoded for accurate cuts.
 
 The source audio bitrate is displayed when available. Choose a fixed MP3 bitrate from 32 to 320 kbps or **Source** to approximate it using the closest supported MP3 constant bitrate. Lower bitrates produce smaller files with more quality loss. MP4 audio must be encoded to MP3, and MP3 fragments are also re-encoded. A variable-bitrate source is approximated using its reported average bitrate.
 
@@ -54,7 +56,7 @@ Recognition uses the multilingual [Whisper small](https://huggingface.co/Systran
 
 Naming options include keeping the sequence number after recognition, adding language or bitrate, underscores, and transliteration. Transliteration handles common Cyrillic and accented Latin text; characters from unsupported scripts are retained. Alternatively, enable a filename mask. `###` inserts a zero-padded frame number and `%name%`, `%lang%`, and `%bitrate%` insert their corresponding values. The default mask is `###_*%name%_%lang%_*%bitrate%`; the `*` markers before tokens are optional and omitted from the resulting filename. Language is available after recognition.
 
-Save destinations can be a selected folder, the source folder, or **Save as** for each export. The frame's right-click **Save as** always opens a save dialog. **Save all** allows choosing a destination when the setting is **Save as**.
+Save destinations can be a selected folder, the source folder, or **Save as** for each export. The frame's right-click **Save as** always opens a save dialog. In Multiple mode, batch saving asks for a destination folder when the setting is **Save as**.
 
 ## Build from source
 
