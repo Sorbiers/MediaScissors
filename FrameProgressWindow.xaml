@@ -1,0 +1,4 @@
+<Window x:Class="AudioCutter.FrameProgressWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Exporting frames" Width="470" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" Background="{StaticResource AppBackground}" Foreground="#EDF4F4" FontFamily="Segoe UI" Closing="Window_Closing">
+  <StackPanel Margin="22"><TextBlock x:Name="Message" Text="Preparing…" TextWrapping="Wrap" Margin="0,0,0,12" /><ProgressBar x:Name="Bar" Height="18" IsIndeterminate="True" /><Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" HorizontalAlignment="Right" Margin="0,16,0,0" /></StackPanel>
+</Window>

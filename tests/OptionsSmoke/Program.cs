@@ -22,6 +22,15 @@ try
     SettingsStore.Save(settings, temp);
     var loaded = SettingsStore.Load(temp);
     if (loaded.SaveMode != "Folder" || loaded.SaveFolder != "example" || loaded.DefaultPause != "0.3" || loaded.UseUnderscores) throw new Exception("Settings round trip failed.");
+    var newPath = Path.Combine(Path.GetTempPath(), "mediascissors-settings-" + Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        if (SettingsStore.LoadWithLegacy(newPath, temp).DefaultPause != "0.3") throw new Exception("Legacy settings were not loaded.");
+        SettingsStore.Save(new AppSettings { DefaultPause = "0.7" }, newPath);
+        if (SettingsStore.LoadWithLegacy(newPath, temp).DefaultPause != "0.7" || SettingsStore.Load(temp).DefaultPause != "0.3")
+            throw new Exception("New settings did not take precedence or legacy settings were modified.");
+    }
+    finally { File.Delete(newPath); }
 }
 finally { File.Delete(temp); }
 if (LanguageCatalog.All.Count != 99 || LanguageCatalog.All.Select(x => x.Code).Distinct().Count() != 99 || !new[] { "es", "de", "uk" }.All(code => LanguageCatalog.All.Any(x => x.Code == code))) throw new Exception("Language catalog failed.");

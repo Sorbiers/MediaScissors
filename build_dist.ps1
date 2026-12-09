@@ -26,8 +26,8 @@ function Remove-ContentsSafely([string] $directory, [string] $allowedRoot) {
 }
 
 function Copy-FullRecognitionRuntime([string] $destination) {
-    $python = if ($env:AUDIOCUTTER_PYTHON) { $env:AUDIOCUTTER_PYTHON } else { 'D:\phraseSplitter\.venv\Scripts\python.exe' }
-    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "Python environment not found: $python. Set AUDIOCUTTER_PYTHON to the phrase splitter virtual environment." }
+    $python = if ($env:MEDIASCISSORS_PYTHON) { $env:MEDIASCISSORS_PYTHON } elseif ($env:AUDIOCUTTER_PYTHON) { $env:AUDIOCUTTER_PYTHON } else { 'D:\phraseSplitter\.venv\Scripts\python.exe' }
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "Python environment not found: $python. Set MEDIASCISSORS_PYTHON to the phrase splitter virtual environment." }
     $pythonInfoJson = & $python -c 'import json,sys; print(json.dumps(dict(base=sys.base_prefix,prefix=sys.prefix,version=sys.winver)))'
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the Python environment.' }
     $pythonInfo = $pythonInfoJson | ConvertFrom-Json
@@ -52,12 +52,13 @@ function Copy-FullRecognitionRuntime([string] $destination) {
         Copy-Item -Destination $runtimeLib -Recurse
     Copy-Item -LiteralPath $sitePackages -Destination (Join-Path $runtimeLib 'site-packages') -Recurse
 
-    if ($env:AUDIOCUTTER_MODEL) { $modelSource = $env:AUDIOCUTTER_MODEL }
+    if ($env:MEDIASCISSORS_MODEL) { $modelSource = $env:MEDIASCISSORS_MODEL }
+    elseif ($env:AUDIOCUTTER_MODEL) { $modelSource = $env:AUDIOCUTTER_MODEL }
     else {
         $hub = if ($env:HF_HUB_CACHE) { $env:HF_HUB_CACHE } elseif ($env:HF_HOME) { Join-Path $env:HF_HOME 'hub' } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cache\huggingface\hub' }
         $repository = Join-Path $hub 'models--Systran--faster-whisper-small'
         $ref = Join-Path $repository 'refs\main'
-        if (-not (Test-Path -LiteralPath $ref -PathType Leaf)) { throw 'The faster-whisper small model is not cached. Set AUDIOCUTTER_MODEL to a downloaded model folder.' }
+        if (-not (Test-Path -LiteralPath $ref -PathType Leaf)) { throw 'The faster-whisper small model is not cached. Set MEDIASCISSORS_MODEL to a downloaded model folder.' }
         $revision = (Get-Content -LiteralPath $ref -Raw).Trim()
         if ($revision -notmatch '^[a-fA-F0-9]{40}$') { throw 'The cached model revision is invalid.' }
         $modelSource = Join-Path (Join-Path $repository 'snapshots') $revision
@@ -102,32 +103,33 @@ try {
             throw "DIST resolved to an unexpected location: $distPath"
         }
     }
-    $distExe = Join-Path $distPath 'AudioCutter.exe'
-    $distCliExe = Join-Path $distPath 'AudioCutter.Cli.exe'
-    $running = Get-Process -Name AudioCutter,AudioCutter.Cli -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $distExe -or $_.Path -eq $distCliExe }
-    if ($running -and -not $StageOnly) { throw 'Close Audio Cutter or wait for the CLI running from DIST before building.' }
+    $distExe = Join-Path $distPath 'MediaScissors.exe'
+    $distCliExe = Join-Path $distPath 'MediaScissors.Cli.exe'
+    $knownExecutables = @($distExe, $distCliExe, (Join-Path $distPath 'AudioCutter.exe'), (Join-Path $distPath 'AudioCutter.Cli.exe'))
+    $running = Get-Process -Name MediaScissors,MediaScissors.Cli,AudioCutter,AudioCutter.Cli -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $knownExecutables }
+    if ($running -and -not $StageOnly) { throw 'Close MediaScissors or Audio Cutter, or wait for the CLI running from DIST before building.' }
 
     New-Item -ItemType Directory -Path $stagePath -Force | Out-Null
     if ($Full) {
         Write-Host 'Publishing a self-contained Windows x64 executable...'
-        & dotnet publish (Join-Path $projectRoot 'AudioCutter.csproj') -c Release -r win-x64 --self-contained true -o $stagePath -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:NuGetAudit=false
+        & dotnet publish (Join-Path $projectRoot 'MediaScissors.csproj') -c Release -r win-x64 --self-contained true -o $stagePath -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:NuGetAudit=false
     }
     else {
         Write-Host 'Publishing the Release build...'
-        & dotnet publish (Join-Path $projectRoot 'AudioCutter.csproj') -c Release --self-contained false -o $stagePath -p:NuGetAudit=false
+        & dotnet publish (Join-Path $projectRoot 'MediaScissors.csproj') -c Release --self-contained false -o $stagePath -p:NuGetAudit=false
     }
     if ($LASTEXITCODE -ne 0) { throw 'Release publish failed; the existing DIST folder was not changed.' }
     $cliStage = Join-Path $stagePath '_cli-publish'
     Write-Host 'Publishing the console application...'
     if ($Full) {
-        & dotnet publish (Join-Path $projectRoot 'cli\AudioCutter.Cli.csproj') -c Release -r win-x64 --self-contained true -o $cliStage -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:NuGetAudit=false
+        & dotnet publish (Join-Path $projectRoot 'cli\MediaScissors.Cli.csproj') -c Release -r win-x64 --self-contained true -o $cliStage -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:NuGetAudit=false
     }
     else {
-        & dotnet publish (Join-Path $projectRoot 'cli\AudioCutter.Cli.csproj') -c Release --self-contained false -o $cliStage -p:NuGetAudit=false
+        & dotnet publish (Join-Path $projectRoot 'cli\MediaScissors.Cli.csproj') -c Release --self-contained false -o $cliStage -p:NuGetAudit=false
     }
     if ($LASTEXITCODE -ne 0) { throw 'Console publish failed; the existing DIST folder was not changed.' }
-    $cliFiles = @('AudioCutter.Cli.exe')
-    if (-not $Full) { $cliFiles += @('AudioCutter.Cli.dll', 'AudioCutter.Cli.deps.json', 'AudioCutter.Cli.runtimeconfig.json') }
+    $cliFiles = @('MediaScissors.Cli.exe')
+    if (-not $Full) { $cliFiles += @('MediaScissors.Cli.dll', 'MediaScissors.Cli.deps.json', 'MediaScissors.Cli.runtimeconfig.json') }
     foreach ($name in $cliFiles) {
         $path = Join-Path $cliStage $name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Console publish is missing $name; DIST was not changed." }
@@ -135,8 +137,8 @@ try {
     }
     Remove-ContentsSafely $cliStage $stagePath
     Remove-Item -LiteralPath $cliStage -Force
-    $required = @('AudioCutter.exe', 'AudioCutter.Cli.exe', 'ffmpeg.exe', 'ffprobe.exe', 'recognize_voice.py', 'install_gpu.bat', 'install_gpu.ps1')
-    if (-not $Full) { $required += @('AudioCutter.dll', 'AudioCutter.runtimeconfig.json') }
+    $required = @('MediaScissors.exe', 'MediaScissors.Cli.exe', 'ffmpeg.exe', 'ffprobe.exe', 'recognize_voice.py', 'install_gpu.bat', 'install_gpu.ps1')
+    if (-not $Full) { $required += @('MediaScissors.dll', 'MediaScissors.runtimeconfig.json') }
     foreach ($name in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stagePath $name) -PathType Leaf)) { throw "Publish is missing $name; DIST was not changed." }
     }

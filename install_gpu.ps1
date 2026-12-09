@@ -7,7 +7,7 @@ $archivePath = if ($Archive) { [IO.Path]::GetFullPath($Archive) } else { Join-Pa
 $url = 'https://github.com/Purfview/whisper-standalone-win/releases/download/libs/cuBLAS.and.cuDNN_CUDA12_win_v2.7z'
 $sha256 = '89D396373E2781E01FDD58D35A73AADF9B2DBA83D3DCD05A838B9115D50427C3'
 try {
-    if (-not (Test-Path -LiteralPath (Join-Path $directory 'AudioCutter.exe') -PathType Leaf)) { throw 'Run this installer from the Audio Cutter distribution folder.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $directory 'MediaScissors.exe') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $directory 'AudioCutter.exe') -PathType Leaf)) { throw 'Run this installer from the MediaScissors distribution folder.' }
     if (Test-Path -LiteralPath $cuda) { throw "The cuda folder already exists: $cuda. Remove it yourself before reinstalling." }
     New-Item -ItemType Directory -Path $stage | Out-Null
     if (-not $Archive) {

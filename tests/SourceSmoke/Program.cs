@@ -4,7 +4,9 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AudioCutter;
 
@@ -18,9 +20,16 @@ internal static class Program
         app.InitializeComponent();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var window = new MainWindow();
+        if (window.Title != "MediaScissors" || ((Button)window.FindName("AboutButton")).Content.ToString() != "MediaScissors")
+            throw new Exception("The app name is not displayed correctly.");
         var version = typeof(App).Assembly.GetName().Version!;
         if (((TextBlock)window.FindName("AppVersionLabel")).Text != $"v{version.Major}.{version.Minor}.{version.Build}")
             throw new Exception("The app version was not displayed correctly.");
+        var about = new AboutWindow();
+        if (((TextBlock)about.FindName("VersionLabel")).Text != $"Version {version.Major}.{version.Minor}.{version.Build}" ||
+            ((Hyperlink)about.FindName("ProjectLink")).NavigateUri.AbsoluteUri != "https://github.com/Sorbiers/MediaScissors" ||
+            ((Hyperlink)about.FindName("DonateLink")).NavigateUri.AbsoluteUri != "https://ko-fi.com/sorbiers")
+            throw new Exception("About window version or links are incorrect.");
         var type = typeof(MainWindow);
         var staticFlags = BindingFlags.NonPublic | BindingFlags.Static;
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -77,6 +86,23 @@ internal static class Program
             preview.GetAwaiter().GetResult();
             if (((Image)window.FindName("FirstFrameImage")).Source is null || ((Image)window.FindName("LastFrameImage")).Source is null)
                 throw new Exception("The source video did not produce both preview images.");
+            var firstTime = (double)type.GetField("_firstFrameTime", flags)!.GetValue(window)!;
+            var lastTime = (double)type.GetField("_lastFrameTime", flags)!.GetValue(window)!;
+            var pngs = Task.WhenAll(AudioTools.ReadVideoFramePngAsync(args[0], firstTime), AudioTools.ReadVideoFramePngAsync(args[0], lastTime));
+            var pngFrame = new DispatcherFrame();
+            var pngTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+            var pngDeadline = DateTime.UtcNow.AddSeconds(30);
+            pngTimer.Tick += (_, _) => { if (pngs.IsCompleted || DateTime.UtcNow > pngDeadline) pngFrame.Continue = false; };
+            pngTimer.Start(); Dispatcher.PushFrame(pngFrame); pngTimer.Stop();
+            if (!pngs.IsCompleted) throw new TimeoutException("Extracting frame PNGs took too long.");
+            foreach (var bytes in pngs.GetAwaiter().GetResult())
+            {
+                using var stream = new MemoryStream(bytes);
+                var decoder = new PngBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                if (decoder.Frames.Count != 1 || decoder.Frames[0].PixelWidth <= 0 || decoder.Frames[0].PixelHeight <= 0)
+                    throw new Exception("Extracted frame PNG is invalid.");
+                Console.WriteLine($"Extracted PNG: {decoder.Frames[0].PixelWidth}x{decoder.Frames[0].PixelHeight}");
+            }
             var firstImage = (Image)window.FindName("FirstFrameImage");
             var lastImage = (Image)window.FindName("LastFrameImage");
             var stillImage = (Image)window.FindName("VideoStillImage");

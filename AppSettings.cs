@@ -29,13 +29,18 @@ public sealed class AppSettings
 
 public static class SettingsStore
 {
-    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioCutter", "settings.json");
+    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaScissors", "settings.json");
+    public static string LegacyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioCutter", "settings.json");
 
-    public static AppSettings Load(string? path = null)
+    public static AppSettings Load(string? path = null) => path is null ? LoadWithLegacy(DefaultPath, LegacyPath) : Read(path);
+
+    internal static AppSettings LoadWithLegacy(string path, string legacyPath) => Read(File.Exists(path) ? path : legacyPath);
+
+    private static AppSettings Read(string path)
     {
         try
         {
-            var text = File.ReadAllText(path ?? DefaultPath);
+            var text = File.ReadAllText(path);
             return JsonSerializer.Deserialize<AppSettings>(text) ?? new AppSettings();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new AppSettings(); }

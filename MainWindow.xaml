@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:AudioCutter"
-        Title="Audio Cutter" Icon="assets/app_icon.ico" Width="1180" Height="850" MinWidth="900" MinHeight="700"
+        Title="MediaScissors" Icon="assets/app_icon.ico" Width="1180" Height="850" MinWidth="900" MinHeight="700"
         Background="{StaticResource AppBackground}" Foreground="#EDF4F4" FontFamily="Segoe UI" PreviewKeyDown="Window_PreviewKeyDown"
         AllowDrop="True" PreviewDragOver="Window_DragOver" PreviewDrop="Window_Drop">
   <Grid Margin="26">
@@ -19,7 +19,7 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
       <StackPanel>
         <StackPanel Orientation="Horizontal">
-          <TextBlock Text="AUDIO CUTTER" FontSize="22" FontWeight="SemiBold" />
+          <Button x:Name="AboutButton" Content="MediaScissors" Click="About_Click" ToolTip="About MediaScissors" AutomationProperties.Name="About MediaScissors" FontSize="22" FontWeight="SemiBold" Background="Transparent" BorderThickness="0" Padding="0" />
           <TextBlock x:Name="AppVersionLabel" FontSize="12" Foreground="{StaticResource MutedText}" Margin="10,0,0,2" VerticalAlignment="Bottom" />
         </StackPanel>
         <TextBlock x:Name="FileLabel" Text="Drop an MP3 or MP4 here, or load a file" Foreground="{StaticResource MutedText}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
@@ -45,8 +45,8 @@
         <StackPanel>
           <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <StackPanel Margin="0,0,8,0"><TextBlock Text="PLAYBACK" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="VideoPlaybackFrame" Height="130" Background="#0D1217"><Grid><Image x:Name="VideoImage" Stretch="Uniform" /><Image x:Name="VideoStillImage" Stretch="Uniform" /></Grid></Border></StackPanel>
-            <StackPanel Grid.Column="1" Margin="4,0"><TextBlock Text="FIRST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="FirstVideoFrame" Height="{Binding Height, ElementName=VideoPlaybackFrame}" Background="#0D1217"><Image x:Name="FirstFrameImage" Stretch="Uniform" /></Border></StackPanel>
-            <StackPanel Grid.Column="2" Margin="8,0,0,0"><TextBlock Text="LAST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="LastVideoFrame" Height="{Binding Height, ElementName=VideoPlaybackFrame}" Background="#0D1217"><Image x:Name="LastFrameImage" Stretch="Uniform" /></Border></StackPanel>
+            <StackPanel Grid.Column="1" Margin="4,0"><TextBlock Text="FIRST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="FirstVideoFrame" Height="{Binding Height, ElementName=VideoPlaybackFrame}" Background="#0D1217" ContextMenuOpening="FramePicture_ContextMenuOpening"><Border.ContextMenu><ContextMenu><MenuItem Header="Save picture as…" Tag="first" Click="SaveFramePicture_Click" /></ContextMenu></Border.ContextMenu><Image x:Name="FirstFrameImage" Stretch="Uniform" /></Border></StackPanel>
+            <StackPanel Grid.Column="2" Margin="8,0,0,0"><TextBlock Text="LAST FRAME" Foreground="{StaticResource MutedText}" Margin="0,0,0,4" /><Border x:Name="LastVideoFrame" Height="{Binding Height, ElementName=VideoPlaybackFrame}" Background="#0D1217" ContextMenuOpening="FramePicture_ContextMenuOpening"><Border.ContextMenu><ContextMenu><MenuItem Header="Save picture as…" Tag="last" Click="SaveFramePicture_Click" /></ContextMenu></Border.ContextMenu><Image x:Name="LastFrameImage" Stretch="Uniform" /></Border></StackPanel>
           </Grid>
           <Thumb x:Name="VideoResizeGrip" Style="{StaticResource PreviewResizeGrip}" DragDelta="VideoResize_DragDelta" AutomationProperties.Name="Resize video preview" />
         </StackPanel>

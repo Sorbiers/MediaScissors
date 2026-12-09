@@ -40,6 +40,8 @@ public partial class MainWindow : Window
     private string? _lastSaveFolder;
     private bool _updatingZoom;
     private bool _hasVideo;
+    private double? _firstFrameTime;
+    private double? _lastFrameTime;
     private string? _lastRecognitionDetails;
     private int _previewGeneration;
     private readonly VideoDrawing _videoDrawing = new();
@@ -61,6 +63,8 @@ public partial class MainWindow : Window
         Waveform.ClipSaveRequested += async clip => { SelectClip(clip); await SaveClipAsync(clip, forceDialog: true); };
         Waveform.ClipRemoveRequested += RemoveClip;
         Waveform.ClipVideoSaveRequested += async clip => { SelectClip(clip); await SaveVideoAsync(clip); };
+        Waveform.ClipIndexPictureRequested += async clip => { SelectClip(clip); await SaveIndexPictureAsync(clip); };
+        Waveform.ClipAllFramesRequested += async clip => { SelectClip(clip); await SaveAllFramesAsync(clip); };
         Waveform.ClipEditCompleted += clip => { if (clip == _activeClip) RefreshSelectionPreview(); };
         _videoDrawing.Player = _player;
         _videoDrawing.Rect = new Rect(0, 0, 16, 9);
@@ -160,6 +164,7 @@ public partial class MainWindow : Window
             _sourceSampleRate = sampleRateTask.Result;
             _hasVideo = videoTask.Result;
             ++_previewGeneration;
+            _firstFrameTime = _lastFrameTime = null;
             VideoStillImage.Source = FirstFrameImage.Source = LastFrameImage.Source = null;
             VideoPanel.Visibility = _hasVideo ? Visibility.Visible : Visibility.Collapsed;
             Waveform.CanSaveVideo = _hasVideo;
@@ -285,22 +290,26 @@ public partial class MainWindow : Window
         if (!_hasVideo || _sourceFile is null) return;
         var generation = ++_previewGeneration;
         var source = _sourceFile;
+        _firstFrameTime = _lastFrameTime = null;
         VideoStillImage.Source = FirstFrameImage.Source = LastFrameImage.Source = null;
         try
         {
             var first = AudioTools.ReadVideoFrameAsync(source, start);
-            var last = AudioTools.ReadVideoFrameAsync(source, Math.Max(start, end - .04));
+            var lastTime = Math.Max(start, end - .04);
+            var last = AudioTools.ReadVideoFrameAsync(source, lastTime);
             await Task.WhenAll(first, last);
             var lastBytes = last.Result;
             for (var offset = .08; lastBytes.Length == 0 && offset <= .64; offset *= 2)
             {
-                var time = Math.Max(start, end - offset);
-                lastBytes = await AudioTools.ReadVideoFrameAsync(source, time);
-                if (time == start) break;
+                lastTime = Math.Max(start, end - offset);
+                lastBytes = await AudioTools.ReadVideoFrameAsync(source, lastTime);
+                if (lastTime == start) break;
             }
             if (generation != _previewGeneration) return;
             VideoStillImage.Source = FirstFrameImage.Source = DecodeImage(first.Result);
             LastFrameImage.Source = DecodeImage(lastBytes);
+            _firstFrameTime = FirstFrameImage.Source is null ? null : start;
+            _lastFrameTime = LastFrameImage.Source is null ? null : lastTime;
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or NotSupportedException)
         {
@@ -315,6 +324,46 @@ public partial class MainWindow : Window
         var image = new BitmapImage();
         image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = stream; image.EndInit(); image.Freeze();
         return image;
+    }
+
+    private void FramePicture_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is not Border border || border.ContextMenu?.Items[0] is not MenuItem item) return;
+        item.IsEnabled = !_isBusy && _sourceFile is not null &&
+            (border == FirstVideoFrame ? _firstFrameTime is not null : _lastFrameTime is not null);
+    }
+
+    private async void SaveFramePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _sourceFile is null || sender is not MenuItem item) return;
+        var first = Equals(item.Tag, "first");
+        var time = first ? _firstFrameTime : _lastFrameTime;
+        if (time is null) return;
+        var source = _sourceFile;
+        var baseName = _activeClip?.Name ?? Path.GetFileNameWithoutExtension(source);
+        var safeName = Path.GetFileNameWithoutExtension(FilenameFormatter.Format(baseName,
+            Math.Max(1, _activeClip is null ? 1 : _clips.IndexOf(_activeClip) + 1), _activeClip?.Language, SelectedBitrate(), _settings));
+        var dialog = new SaveFileDialog
+        {
+            Title = first ? "Save first frame" : "Save last frame",
+            Filter = "PNG image (*.png)|*.png", DefaultExt = ".png", AddExtension = true,
+            FileName = $"{safeName}_{(first ? "first" : "last")}.png",
+            InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(source), OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase)) { ShowError("Choose a different filename so the source file is preserved."); return; }
+        _lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
+        try
+        {
+            SetBusy(true, "Saving picture…");
+            var bytes = await AudioTools.ReadVideoFramePngAsync(source, time.Value);
+            if (bytes.Length == 0) throw new InvalidOperationException("No video frame was found.");
+            await File.WriteAllBytesAsync(dialog.FileName, bytes);
+            StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        { ShowError("Could not save the picture.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
     }
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
@@ -674,6 +723,7 @@ public partial class MainWindow : Window
         if (clip is null)
         {
             ++_previewGeneration;
+            _firstFrameTime = _lastFrameTime = null;
             VideoStillImage.Source = FirstFrameImage.Source = LastFrameImage.Source = null;
         }
         else RefreshSelectionPreview();
@@ -791,6 +841,66 @@ public partial class MainWindow : Window
     private AudioTools.TrackTags? TagsFor(CutClip clip) => _settings.AddTags ? EffectiveTags(clip) : null;
     private bool AddVideoCover => _hasVideo && _settings.AddTags && _settings.AddCoverArt;
 
+    private string FrameBaseName(CutClip clip) => Path.GetFileNameWithoutExtension(FilenameFormatter.Format(clip.Name,
+        Math.Max(1, _clips.IndexOf(clip) + 1), clip.Language, SelectedBitrate(), _settings));
+
+    private async Task SaveIndexPictureAsync(CutClip clip)
+    {
+        if (_sourceFile is null || !_hasVideo || _isBusy) return;
+        var optionsDialog = new IndexPictureWindow(clip.Length) { Owner = this };
+        if (optionsDialog.ShowDialog() != true || optionsDialog.Options is not { } options) return;
+        var save = new SaveFileDialog { Title = "Save index picture", Filter = "PNG image (*.png)|*.png", DefaultExt = ".png", AddExtension = true,
+            FileName = FrameBaseName(clip) + "_index.png", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), OverwritePrompt = true };
+        if (save.ShowDialog(this) != true) return;
+        var source = _sourceFile;
+        if (string.Equals(Path.GetFullPath(save.FileName), Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase)) { ShowError("Choose a different filename so the source file is preserved."); return; }
+        _lastSaveFolder = Path.GetDirectoryName(save.FileName);
+        var start = clip.Start; var end = clip.End;
+        var progress = new FrameProgressWindow { Owner = this };
+        try
+        {
+            SetBusy(true, "Creating index picture…");
+            progress.Show();
+            progress.Report("Finding video frames…");
+            var frames = await AudioTools.GetVideoFrameTimesAsync(source, start, end, progress.Cancellation.Token);
+            var report = new Progress<int>(count => progress.Report($"Preparing picture {count} of {options.Offsets.Length}…", count, options.Offsets.Length));
+            await FrameIndexRenderer.SaveAsync(source, save.FileName, start, frames, options, progress.Cancellation.Token, report);
+            StatusLabel.Text = $"Saved {Path.GetFileName(save.FileName)}";
+        }
+        catch (OperationCanceledException) { StatusLabel.Text = "Index picture cancelled."; }
+        catch (Exception exception) { ShowError("Could not create the index picture.\n\n" + exception.Message); }
+        finally { progress.Finished = true; progress.Close(); progress.Cancellation.Dispose(); SetBusy(false); }
+    }
+
+    private async Task SaveAllFramesAsync(CutClip clip)
+    {
+        if (_sourceFile is null || !_hasVideo || _isBusy) return;
+        var dialog = new OpenFolderDialog { Title = "Choose a parent folder for the video frames", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
+        if (dialog.ShowDialog(this) != true) return;
+        var source = _sourceFile; var start = clip.Start; var end = clip.End;
+        _lastSaveFolder = dialog.FolderName;
+        var folder = Path.Combine(dialog.FolderName, FrameBaseName(clip) + "_frames_" + Guid.NewGuid().ToString("N")[..8]);
+        var progress = new FrameProgressWindow { Owner = this };
+        try
+        {
+            SetBusy(true, "Exporting video frames…");
+            progress.Show();
+            progress.Report("Counting video frames…");
+            var counting = new Progress<int>(count => progress.Report($"Counting video frames… {count} found"));
+            var frames = await AudioTools.GetVideoFrameTimesAsync(source, start, end, progress.Cancellation.Token, counting);
+            if (frames.Length == 0) throw new InvalidOperationException("There are no video frames in this segment.");
+            progress.Report($"Saving 0 of {frames.Length} frames…", 0, frames.Length);
+            Directory.CreateDirectory(folder);
+            var report = new Progress<int>(count => progress.Report($"Saving {count} of {frames.Length} frames…", count, frames.Length));
+            await AudioTools.ExportAllVideoFramesAsync(source, folder, start, end, progress.Cancellation.Token, report);
+            var saved = Directory.EnumerateFiles(folder, "frame_*.png").Count();
+            StatusLabel.Text = $"Saved {saved} frames in {folder}";
+        }
+        catch (OperationCanceledException) { StatusLabel.Text = Directory.Exists(folder) ? $"Cancelled. Partial frames remain in {folder}" : "Frame export cancelled."; }
+        catch (Exception exception) { ShowError($"Could not export video frames.\n\n{exception.Message}\n\nPartial frames, if any, remain in {folder}"); }
+        finally { progress.Finished = true; progress.Close(); progress.Cancellation.Dispose(); SetBusy(false); }
+    }
+
     private void VoiceInfo_Click(object sender, RoutedEventArgs e) => MessageBox.Show(this,
         "Model: Whisper small, multilingual (approximately 244 million parameters; 99 languages).\n" +
         "Engine: faster-whisper / CTranslate2. CPU uses int8; NVIDIA CUDA uses int8/float16.\n" +
@@ -855,6 +965,8 @@ public partial class MainWindow : Window
         { ShowError("Could not save settings.\n\n" + exception.Message); }
     }
 
+    private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
+
     private void SetBusy(bool busy, string? status = null)
     {
         _isBusy = busy;
@@ -884,7 +996,7 @@ public partial class MainWindow : Window
     private void ShowError(string message)
     {
         StatusLabel.Text = "An error occurred.";
-        MessageBox.Show(this, message, "Audio Cutter", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show(this, message, "MediaScissors", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

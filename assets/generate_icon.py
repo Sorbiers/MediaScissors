@@ -1,4 +1,4 @@
-"""Generate the Windows icon for Audio Cutter with Pillow."""
+"""Generate the Windows icon for MediaScissors with Pillow."""
 from pathlib import Path
 
 from PIL import Image, ImageDraw

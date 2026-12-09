@@ -5,7 +5,9 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>3.2.0</Version>
+    <Version>3.3.0</Version>
+    <AssemblyName>MediaScissors</AssemblyName>
+    <RootNamespace>AudioCutter</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\app_icon.ico</ApplicationIcon>
   </PropertyGroup>

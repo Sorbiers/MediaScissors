@@ -57,7 +57,7 @@ internal static class Program
             Shortcut(Key.Space, false, ModifierKeys.None, false, true, true, first, new Button()) ||
             Shortcut(Key.Enter, false, ModifierKeys.None, false, true, true, first, new ComboBox()))
             throw new Exception("Multiple-mode shortcuts ignored their focus or state guards.");
-        using var source = new HwndSource(new HwndSourceParameters("Audio Cutter delete test") { Width = 1, Height = 1, WindowStyle = 0 });
+        using var source = new HwndSource(new HwndSourceParameters("MediaScissors delete test") { Width = 1, Height = 1, WindowStyle = 0 });
         var insert = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Insert) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
         type.GetMethod("Window_PreviewKeyDown", flags)!.Invoke(window, [window, insert]);
         if (!insert.Handled || clips.Count != 3 || clips[2].Start != 2 || clips[2].End != 7)

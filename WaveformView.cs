@@ -55,6 +55,8 @@ public sealed class WaveformView : FrameworkElement
     public event Action<CutClip>? ClipSaveRequested;
     public event Action<CutClip>? ClipRemoveRequested;
     public event Action<CutClip>? ClipVideoSaveRequested;
+    public event Action<CutClip>? ClipIndexPictureRequested;
+    public event Action<CutClip>? ClipAllFramesRequested;
     public event Action<CutClip>? ClipEditCompleted;
     public bool CanSaveVideo { get; set; }
 
@@ -283,12 +285,16 @@ public sealed class WaveformView : FrameworkElement
         var play = new MenuItem { Header = "Play segment" };
         var save = new MenuItem { Header = "Save as…" };
         var video = new MenuItem { Header = "Save as video…", IsEnabled = CanSaveVideo };
+        var indexPicture = new MenuItem { Header = "Save index picture…", IsEnabled = CanSaveVideo };
+        var allFrames = new MenuItem { Header = "Save all frames…", IsEnabled = CanSaveVideo };
         var remove = new MenuItem { Header = "Remove frame" };
         play.Click += (_, _) => ClipPlayRequested?.Invoke(clip);
         save.Click += (_, _) => ClipSaveRequested?.Invoke(clip);
         video.Click += (_, _) => ClipVideoSaveRequested?.Invoke(clip);
+        indexPicture.Click += (_, _) => ClipIndexPictureRequested?.Invoke(clip);
+        allFrames.Click += (_, _) => ClipAllFramesRequested?.Invoke(clip);
         remove.Click += (_, _) => ClipRemoveRequested?.Invoke(clip);
-        menu.Items.Add(play); menu.Items.Add(save); menu.Items.Add(video); menu.Items.Add(remove);
+        menu.Items.Add(play); menu.Items.Add(save); menu.Items.Add(video); menu.Items.Add(indexPicture); menu.Items.Add(allFrames); menu.Items.Add(remove);
         menu.IsOpen = true;
         e.Handled = true;
     }

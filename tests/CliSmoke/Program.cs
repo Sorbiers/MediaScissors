@@ -1,7 +1,7 @@
 using System.IO;
 using System.Reflection;
 
-var command = Assembly.Load("AudioCutter.Cli").GetType("CommandLine")!;
+var command = Assembly.Load("MediaScissors.Cli").GetType("CommandLine")!;
 var flags = BindingFlags.Static | BindingFlags.NonPublic;
 var run = command.GetMethod("RunAsync", BindingFlags.Static | BindingFlags.Public)!;
 async Task<(int Exit, string Output, string Error)> Run(params string[] arguments)

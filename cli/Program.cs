@@ -14,7 +14,7 @@ internal static class CommandLine
         string Format, int? AudioKbps, int? VideoKbps, bool Transliterate, bool Underscores);
 
     private const string Usage = """
-        Usage: AudioCutter.Cli.exe --input <file.mp4> --output <folder> [options]
+        Usage: MediaScissors.Cli.exe --input <file.mp4> --output <folder> [options]
 
         Split a video on pauses, recognize each fragment, and export without opening a window.
         Defaults: MP3, automatic pause and language, GPU when available, source audio bitrate,

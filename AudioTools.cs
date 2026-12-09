@@ -22,6 +22,58 @@ public static class AudioTools
     public static Task<byte[]> ReadVideoFrameAsync(string input, double time) => RunBinaryAsync("ffmpeg",
         ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", Math.Max(0, time).ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=640:-2:out_range=pc,format=yuvj420p", "-color_range", "pc", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]);
 
+    public static Task<byte[]> ReadVideoFramePngAsync(string input, double time, CancellationToken cancellation = default) => RunBinaryAsync("ffmpeg",
+        ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", Math.Max(0, time).ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-map", "0:v:0", "-frames:v", "1", "-c:v", "png", "-threads", "1", "-f", "image2pipe", "-"], cancellation);
+
+    public static async Task<double[]> GetVideoFrameTimesAsync(string input, double start, double end, CancellationToken cancellation, IProgress<int>? progress = null)
+    {
+        var originText = await RunTextAsync("ffprobe", ["-v", "error", "-show_entries", "format=start_time", "-of", "default=noprint_wrappers=1:nokey=1", input]);
+        var origin = double.TryParse(originText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+        var interval = $"{(start + origin).ToString("0.######", CultureInfo.InvariantCulture)}%";
+        using var process = Start("ffprobe", ["-v", "error", "-select_streams", "v:0", "-read_intervals", interval, "-show_frames", "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", input], true);
+        using var registration = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
+        var error = process.StandardError.ReadToEndAsync();
+        var times = new List<double>();
+        var reachedEnd = false;
+        while (await process.StandardOutput.ReadLineAsync(cancellation) is { } line)
+        {
+            var value = line.Split(',')[0].Trim();
+            if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var pts)) continue;
+            var time = pts - origin;
+            if (time >= end - 0.0000001) { reachedEnd = true; break; }
+            if (time >= start - 0.0000001) { times.Add(time); if (times.Count % 100 == 0) progress?.Report(times.Count); }
+        }
+        if (reachedEnd) { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } }
+        await process.WaitForExitAsync(cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (process.ExitCode != 0 && !reachedEnd) throw new InvalidOperationException(CompactError(await error));
+        times.Sort();
+        return times.ToArray();
+    }
+
+    public static async Task ExportAllVideoFramesAsync(string input, string directory, double start, double end, CancellationToken cancellation, IProgress<int>? progress = null)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (Directory.EnumerateFileSystemEntries(directory).Any()) throw new InvalidOperationException("The frame output folder must be empty.");
+        var work = Path.Combine(directory, ".partial_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        var pattern = Path.Combine(work, "frame_%06d.png");
+        using var process = Start("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-ss", start.ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.######", CultureInfo.InvariantCulture), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "png", "-threads", "1", "-progress", "pipe:1", "-nostats", pattern], true);
+        using var registration = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
+        var error = process.StandardError.ReadToEndAsync();
+        while (await process.StandardOutput.ReadLineAsync(cancellation) is { } line)
+            if (line.StartsWith("frame=", StringComparison.Ordinal) && int.TryParse(line.AsSpan(6).Trim(), out var count)) progress?.Report(count);
+        await process.WaitForExitAsync(cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (process.ExitCode != 0) throw new InvalidOperationException(CompactError(await error));
+        foreach (var frame in Directory.EnumerateFiles(work, "frame_*.png"))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            File.Move(frame, Path.Combine(directory, Path.GetFileName(frame)), overwrite: false);
+        }
+        Directory.Delete(work);
+    }
+
     public static async Task ExportVideoAsync(string input, string output, double start, double end, VideoExportOptions? options = null)
     {
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, $".audio-cutter-{Guid.NewGuid():N}.mp4");
@@ -46,7 +98,7 @@ public static class AudioTools
         var ffprobe = ResolveTool("ffprobe");
         if (ffmpeg is null || ffprobe is null)
         {
-            message = "FFmpeg and FFprobe are required. Install a working FFmpeg build or place ffmpeg.exe and ffprobe.exe next to AudioCutter.exe.";
+            message = "FFmpeg and FFprobe are required. Install a working FFmpeg build or place ffmpeg.exe and ffprobe.exe next to MediaScissors.exe.";
             return false;
         }
         try
@@ -58,7 +110,7 @@ public static class AudioTools
         }
         catch (Exception exception)
         {
-            message = "FFmpeg was found but could not run. Replace it with a working FFmpeg build, or place working ffmpeg.exe and ffprobe.exe next to AudioCutter.exe.\n\n" + exception.Message;
+            message = "FFmpeg was found but could not run. Replace it with a working FFmpeg build, or place working ffmpeg.exe and ffprobe.exe next to MediaScissors.exe.\n\n" + exception.Message;
             return false;
         }
     }
@@ -269,14 +321,16 @@ public static class AudioTools
         return (await output) + "\n" + (await error);
     }
 
-    private static async Task<byte[]> RunBinaryAsync(string tool, IEnumerable<string> arguments)
+    private static async Task<byte[]> RunBinaryAsync(string tool, IEnumerable<string> arguments, CancellationToken cancellation = default)
     {
-        var process = Start(tool, arguments, redirectOutput: true);
+        using var process = Start(tool, arguments, redirectOutput: true);
+        using var registration = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
         using var stream = new MemoryStream();
-        var copy = process.StandardOutput.BaseStream.CopyToAsync(stream);
+        var copy = process.StandardOutput.BaseStream.CopyToAsync(stream, cancellation);
         var errors = process.StandardError.ReadToEndAsync();
         await Task.WhenAll(copy, errors);
-        await process.WaitForExitAsync();
+        await process.WaitForExitAsync(cancellation);
+        cancellation.ThrowIfCancellationRequested();
         if (process.ExitCode != 0) throw new InvalidOperationException(CompactError(await errors));
         return stream.ToArray();
     }

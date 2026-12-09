@@ -1,0 +1,19 @@
+<Window x:Class="AudioCutter.IndexPictureWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Save index picture" Width="520" Height="490" MinWidth="480" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" Background="{StaticResource AppBackground}" Foreground="#EDF4F4" FontFamily="Segoe UI">
+  <StackPanel Margin="22">
+    <TextBlock Text="INDEX PICTURE" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12" />
+    <TextBlock Text="Choose snapshots within the current segment" Foreground="{StaticResource MutedText}" Margin="0,0,0,10" />
+    <DockPanel Margin="0,0,0,8"><RadioButton x:Name="CountMode" GroupName="Sampling" Content="Total number of pictures" Foreground="#EDF4F4" IsChecked="True" VerticalAlignment="Center" /><TextBox x:Name="CountBox" Text="12" Width="85" HorizontalAlignment="Right" /></DockPanel>
+    <DockPanel Margin="0,0,0,8"><RadioButton x:Name="IntervalMode" GroupName="Sampling" Content="Every N milliseconds" Foreground="#EDF4F4" VerticalAlignment="Center" /><TextBox x:Name="IntervalBox" Text="500" Width="85" HorizontalAlignment="Right" /></DockPanel>
+    <RadioButton x:Name="ManualMode" GroupName="Sampling" Content="Manual timestamps in milliseconds" Foreground="#EDF4F4" Margin="0,0,0,6" />
+    <TextBox x:Name="ManualBox" Text="0, 250, 1000" Margin="20,0,0,4" />
+    <TextBlock Text="Times are relative to the start of the segment." Foreground="{StaticResource MutedText}" Margin="20,0,0,14" />
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="100" /><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
+      <TextBlock Text="Columns" VerticalAlignment="Center" /><TextBox x:Name="ColumnsBox" Grid.Column="1" Text="4" />
+      <TextBlock Grid.Column="3" Text="Tile width (px)" VerticalAlignment="Center" /><TextBox x:Name="WidthBox" Grid.Column="4" Text="320" />
+    </Grid>
+    <CheckBox x:Name="LabelsBox" Content="Show timestamp under each picture" IsChecked="True" Margin="0,14,0,0" />
+    <TextBlock x:Name="ErrorText" Foreground="#FF9E9E" TextWrapping="Wrap" Margin="0,10,0,0" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0"><Button Content="Cancel" IsCancel="True" Margin="0,0,8,0" /><Button Content="Continue" Click="Continue_Click" Background="#175D57" BorderBrush="#55D6BE" IsDefault="True" /></StackPanel>
+  </StackPanel>
+</Window>

@@ -16,18 +16,20 @@ public static class VoiceRecognition
         var packageRoot = packageDirectory is null ? AppContext.BaseDirectory : Path.GetFullPath(packageDirectory);
         var bundledPython = Path.Combine(packageRoot, "runtime", "python.exe");
         var useBundledPython = File.Exists(bundledPython);
-        var python = useBundledPython ? bundledPython : Environment.GetEnvironmentVariable("AUDIOCUTTER_PYTHON");
+        var configuredPython = Environment.GetEnvironmentVariable("MEDIASCISSORS_PYTHON");
+        if (string.IsNullOrWhiteSpace(configuredPython)) configuredPython = Environment.GetEnvironmentVariable("AUDIOCUTTER_PYTHON");
+        var python = useBundledPython ? bundledPython : configuredPython;
         if (string.IsNullOrWhiteSpace(python)) python = @"D:\phraseSplitter\.venv\Scripts\python.exe";
         if (!File.Exists(python))
-            throw new InvalidOperationException("Speech recognition needs the phraseSplitter Python environment. Set AUDIOCUTTER_PYTHON to a Python executable with faster-whisper installed, or set up D:\\phraseSplitter\\.venv.");
+            throw new InvalidOperationException("Speech recognition needs the phraseSplitter Python environment. Set MEDIASCISSORS_PYTHON to a Python executable with faster-whisper installed, or set up D:\\phraseSplitter\\.venv.");
         var script = Path.Combine(packageRoot, "recognize_voice.py");
         var ffmpeg = Path.Combine(packageRoot, "ffmpeg.exe");
         var bundledModel = Path.Combine(packageRoot, "models", "faster-whisper-small");
         if (useBundledPython && !File.Exists(Path.Combine(bundledModel, "model.bin")))
-            throw new InvalidOperationException("The bundled speech model is missing. Keep the models folder beside AudioCutter.exe.");
+            throw new InvalidOperationException("The bundled speech model is missing. Keep the models folder beside MediaScissors.exe.");
         var model = Directory.Exists(bundledModel) ? bundledModel : "small";
         if (!File.Exists(script) || !File.Exists(ffmpeg))
-            throw new InvalidOperationException("recognize_voice.py and ffmpeg.exe must be beside AudioCutter.exe.");
+            throw new InvalidOperationException("recognize_voice.py and ffmpeg.exe must be beside MediaScissors.exe.");
         async Task<Response> RunAsync(string chosenDevice)
         {
         var info = new ProcessStartInfo(python)

@@ -5,8 +5,9 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>3.2.0</Version>
+    <Version>3.3.0</Version>
+    <AssemblyName>MediaScissors.Cli</AssemblyName>
     <ApplicationIcon>..\assets\app_icon.ico</ApplicationIcon>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="..\AudioCutter.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="..\MediaScissors.csproj" /></ItemGroup>
 </Project>
