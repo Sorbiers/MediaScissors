@@ -246,6 +246,8 @@ try {
         -not (Resolve-Path -LiteralPath $distPath).Path.Equals($distPath, [StringComparison]::OrdinalIgnoreCase)) {
         throw "DIST must be a normal folder: $distPath"
     }
+    $running = Get-Process -Name MediaScissors,MediaScissors.Cli,AudioCutter,AudioCutter.Cli -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $knownExecutables }
+    if ($running) { throw 'Close MediaScissors or wait for the CLI running from DIST before replacing the distribution.' }
     Write-Host "Emptying $distPath and copying the production build..."
     Remove-ContentsSafely $distPath $distPath
     Get-ChildItem -LiteralPath $stagePath -Force | Copy-Item -Destination $distPath -Recurse -Force
