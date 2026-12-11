@@ -136,6 +136,12 @@ function Copy-FullTranslationRuntime([string] $destination) {
     }
     Write-Host 'Bundling the NVIDIA speech-recognition runtime...'
     Copy-Item -LiteralPath $cudaSource -Destination (Join-Path $destination 'cuda') -Recurse
+    $vcDir = if ($env:MEDIASCISSORS_VC_DIR) { $env:MEDIASCISSORS_VC_DIR } else { Join-Path $env:SystemRoot 'System32' }
+    foreach ($name in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
+        $source = Join-Path $vcDir $name
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "The Visual C++ runtime DLL is missing: $source" }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $destination 'llama')
+    }
 }
 
 function Preserve-TranslationModels([string] $previous, [string] $destination) {
