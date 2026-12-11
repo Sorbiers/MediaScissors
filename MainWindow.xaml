@@ -156,6 +156,7 @@
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal">
           <Button x:Name="RestoreSelectionButton" Content="+ Add frame" Click="AddClip_Click" Margin="0,0,8,0" Visibility="Collapsed" />
+          <Button x:Name="SubtitlesButton" Content="Subtitles…" Click="Subtitles_Click" Margin="0,0,8,0" IsEnabled="False" />
           <Button x:Name="EditTagsButton" Content="Edit tags" Click="EditTags_Click" Margin="0,0,8,0" IsEnabled="False" />
           <Button x:Name="SaveSelectedButton" Content="Save selected (0)" Click="SaveSelected_Click" Margin="0,0,8,0" Background="#175D57" BorderBrush="#55D6BE" IsEnabled="False" />
           <Button x:Name="SaveAllVideoButton" Content="Save selected (0) as video" Click="SaveAllVideo_Click" IsEnabled="False" />

@@ -82,6 +82,85 @@ function Copy-FullRecognitionRuntime([string] $destination) {
     Write-Host 'Speech model loaded successfully.'
 }
 
+function Copy-FullTranslationRuntime([string] $destination) {
+    if (-not (Test-Path -LiteralPath (Join-Path $destination 'llama\llama-server.exe') -PathType Leaf)) {
+        throw 'The offline translation engine is missing. Run install_llama.ps1 before building.'
+    }
+    $translationModel = if ($env:MEDIASCISSORS_TRANSLATION_MODEL) { $env:MEDIASCISSORS_TRANSLATION_MODEL } else {
+        'F:\LMStudio\lmstudio-community\Mistral-Small-3.2-24B-Instruct-2506-GGUF\Mistral-Small-3.2-24B-Instruct-2506-Q4_K_M.gguf'
+    }
+    if (-not (Test-Path -LiteralPath $translationModel -PathType Leaf)) {
+        throw 'Offline GGUF translation model not found. Set MEDIASCISSORS_TRANSLATION_MODEL to the full path of a suitable GGUF model.'
+    }
+    $inputFile = Get-Item -LiteralPath $translationModel
+    if ($inputFile.Extension -ne '.gguf' -or $inputFile.Length -lt 100000000) { throw 'The translation model must be a complete GGUF file.' }
+    $stream = [IO.File]::OpenRead($inputFile.FullName)
+    try {
+        $magic = [byte[]]::new(4)
+        if ($stream.Read($magic, 0, 4) -ne 4 -or [Text.Encoding]::ASCII.GetString($magic) -ne 'GGUF') { throw 'The translation model does not have a GGUF header.' }
+    } finally { $stream.Dispose() }
+    $folder = Join-Path $destination 'models\translation'
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    $target = Join-Path $folder 'model.gguf'
+    Write-Host "Copying the offline translation model ($([math]::Round($inputFile.Length / 1GB, 1)) GB). This can take several minutes..."
+    Copy-Item -LiteralPath $inputFile.FullName -Destination $target
+    if ((Get-Item -LiteralPath $target).Length -ne $inputFile.Length) { throw 'The offline translation model copy is incomplete.' }
+    Write-Host 'Verifying the translation model copy...'
+    if ((Get-FileHash -LiteralPath $inputFile.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) {
+        throw 'The offline translation model copy failed verification.'
+    }
+    $compactModel = if ($env:MEDIASCISSORS_COMPACT_MODEL) { $env:MEDIASCISSORS_COMPACT_MODEL } else { Join-Path $buildPath 'translation-models\Qwen3.5-4B-Q4_K_M.gguf' }
+    if ($env:MEDIASCISSORS_COMPACT_MODEL -and -not (Test-Path -LiteralPath $compactModel -PathType Leaf)) { throw 'MEDIASCISSORS_COMPACT_MODEL does not point to a file.' }
+    if (Test-Path -LiteralPath $compactModel -PathType Leaf) {
+        $compactFile = Get-Item -LiteralPath $compactModel
+        if ($compactFile.Extension -ne '.gguf' -or $compactFile.Length -lt 100000000) { throw 'The compact translation model must be a complete GGUF file.' }
+        $compactStream = [IO.File]::OpenRead($compactFile.FullName)
+        try {
+            $magic = [byte[]]::new(4)
+            if ($compactStream.Read($magic, 0, 4) -ne 4 -or [Text.Encoding]::ASCII.GetString($magic) -ne 'GGUF') { throw 'The compact model does not have a GGUF header.' }
+        } finally { $compactStream.Dispose() }
+        $compactTarget = Join-Path $folder 'Qwen3.5-4B-Q4_K_M.gguf'
+        Write-Host 'Copying and verifying the optional compact translation model...'
+        Copy-Item -LiteralPath $compactModel -Destination $compactTarget
+        if ((Get-FileHash -LiteralPath $compactModel -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $compactTarget -Algorithm SHA256).Hash) {
+            throw 'The compact model copy failed verification.'
+        }
+    }
+    $cudaSource = if ($env:MEDIASCISSORS_CUDA_DIR) { $env:MEDIASCISSORS_CUDA_DIR } elseif (Test-Path -LiteralPath (Join-Path $projectRoot 'tools\cuda\cublas64_12.dll')) {
+        Join-Path $projectRoot 'tools\cuda'
+    } else { Join-Path $projectRoot 'build\cuda-test' }
+    foreach ($name in @('cublas64_12.dll', 'cublasLt64_12.dll', 'cudnn64_9.dll', 'cudnn_ops64_9.dll', 'cudnn_cnn64_9.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $cudaSource $name) -PathType Leaf)) {
+            throw 'The CUDA runtime is missing. Set MEDIASCISSORS_CUDA_DIR to the folder containing the CUDA 12/cuDNN 9 DLLs.'
+        }
+    }
+    Write-Host 'Bundling the NVIDIA speech-recognition runtime...'
+    Copy-Item -LiteralPath $cudaSource -Destination (Join-Path $destination 'cuda') -Recurse
+}
+
+function Preserve-TranslationModels([string] $previous, [string] $destination) {
+    $oldFolder = Join-Path $previous 'models\translation'
+    if (-not (Test-Path -LiteralPath $oldFolder -PathType Container)) { return }
+    $newFolder = Join-Path $destination 'models\translation'
+    New-Item -ItemType Directory -Path $newFolder -Force | Out-Null
+    foreach ($model in Get-ChildItem -LiteralPath $oldFolder -File -Filter '*.gguf') {
+        if (($model.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Cannot safely preserve a linked model: $($model.FullName)" }
+        $target = Join-Path $newFolder $model.Name
+        if (Test-Path -LiteralPath $target) {
+            Write-Host "Verifying existing model $($model.Name)..."
+            if ((Get-Item -LiteralPath $target).Length -ne $model.Length -or
+                (Get-FileHash -LiteralPath $model.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) {
+                throw "A different model already exists in DIST: $($model.Name). Move it to a safe location before building."
+            }
+        } else {
+            Write-Host "Preserving existing model $($model.Name)..."
+            Copy-Item -LiteralPath $model.FullName -Destination $target
+            if ((Get-Item -LiteralPath $target).Length -ne $model.Length -or
+                (Get-FileHash -LiteralPath $model.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) { throw "Could not preserve $($model.Name)." }
+        }
+    }
+}
+
 try {
     if (-not $distPath.Equals((Join-Path $projectRoot 'DIST'), [StringComparison]::OrdinalIgnoreCase) -or
         -not $stagePath.StartsWith($buildPath.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -143,6 +222,7 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $stagePath $name) -PathType Leaf)) { throw "Publish is missing $name; DIST was not changed." }
     }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $stagePath 'LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination (Join-Path $stagePath 'README.md')
     foreach ($name in @('FFMPEG-LICENSE.txt', 'FFMPEG-README.txt')) {
         $notice = Join-Path (Join-Path $projectRoot 'tools') $name
         if (Test-Path -LiteralPath $notice -PathType Leaf) { Copy-Item -LiteralPath $notice -Destination $stagePath }
@@ -150,7 +230,10 @@ try {
     if ($Full) {
         Write-Host 'Bundling Python, speech recognition dependencies, and the cached small model...'
         Copy-FullRecognitionRuntime $stagePath
+        Copy-FullTranslationRuntime $stagePath
     }
+
+    Preserve-TranslationModels $distPath $stagePath
 
     if ($StageOnly) {
         Write-Host "Verified build retained at: $stagePath"

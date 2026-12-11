@@ -16,6 +16,7 @@ public sealed class AppSettings
     public bool AddTags { get; set; } = true;
     public bool AddCoverArt { get; set; }
     public string RecognitionDevice { get; set; } = "auto";
+    public string SubtitleTranslationModel { get; set; } = "";
     public string DefaultArtist { get; set; } = "";
     public string DefaultAlbum { get; set; } = "";
     public bool UseMask { get; set; }

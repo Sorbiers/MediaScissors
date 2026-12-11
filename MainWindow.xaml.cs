@@ -49,8 +49,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        var appVersion = typeof(App).Assembly.GetName().Version;
-        AppVersionLabel.Text = appVersion is null ? "" : $"v{appVersion.Major}.{appVersion.Minor}.{appVersion.Build}";
+        AppVersionLabel.Text = $"v{App.DisplayVersion}";
         LanguageBox.Items.Add(new ComboBoxItem { Content = "Auto language", Tag = "auto" });
         foreach (var (code, name) in LanguageCatalog.All.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
             LanguageBox.Items.Add(new ComboBoxItem { Content = name, Tag = code });
@@ -967,6 +966,15 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
 
+    private void Subtitles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourceFile is null || _isBusy) return;
+        var language = (LanguageBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
+        new SubtitleWindow(_sourceFile, _duration, _activeClip?.Start ?? 0, _activeClip?.End ?? _duration,
+            _activeClip is not null, _hasVideo, language, _settings.RecognitionDevice, _lastSaveFolder, _settings)
+            { Owner = this }.ShowDialog();
+    }
+
     private void SetBusy(bool busy, string? status = null)
     {
         _isBusy = busy;
@@ -978,6 +986,7 @@ public partial class MainWindow : Window
     {
         LoadFileButton.IsEnabled = enabled;
         SettingsButton.IsEnabled = enabled;
+        SubtitlesButton.IsEnabled = enabled && _sourceFile is not null;
         PlayButton.IsEnabled = enabled && _sourceFile is not null;
         MultipleToggle.IsEnabled = enabled;
         EditTagsButton.IsEnabled = enabled && _activeClip is not null;

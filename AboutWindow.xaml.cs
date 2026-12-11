@@ -10,8 +10,7 @@ public partial class AboutWindow : Window
     public AboutWindow()
     {
         InitializeComponent();
-        var version = typeof(App).Assembly.GetName().Version;
-        VersionLabel.Text = version is null ? "" : $"Version {version.Major}.{version.Minor}.{version.Build}";
+        VersionLabel.Text = $"Version {App.DisplayVersion}";
     }
 
     private void OpenLink(object sender, RequestNavigateEventArgs e)

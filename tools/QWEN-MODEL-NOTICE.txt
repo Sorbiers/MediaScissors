@@ -1,0 +1,6 @@
+The optional compact offline translation model is Qwen3.5-4B Q4_K_M,
+by Qwen and lmstudio-community. It is distributed under Apache License 2.0;
+see MISTRAL-APACHE-LICENSE.txt.
+
+Original model: https://huggingface.co/Qwen/Qwen3.5-4B
+GGUF conversion: https://huggingface.co/lmstudio-community/Qwen3.5-4B-GGUF

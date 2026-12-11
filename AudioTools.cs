@@ -90,6 +90,32 @@ public static class AudioTools
         }
         finally { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
+
+    public static async Task ExportVideoWithSubtitlesAsync(string input, string output, double start, double end, string subtitles, string language)
+    {
+        if (Path.GetFullPath(input).Equals(Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Choose a different file to preserve the source video.");
+        var folder = Path.GetDirectoryName(Path.GetFullPath(output))!;
+        var prefix = Path.Combine(folder, ".mediascissors-" + Guid.NewGuid().ToString("N"));
+        var video = prefix + "-video.mp4";
+        var srt = prefix + ".srt";
+        var result = prefix + "-result.mp4";
+        try
+        {
+            await File.WriteAllTextAsync(srt, subtitles, new System.Text.UTF8Encoding(false));
+            await ExportVideoAsync(input, video, start, end);
+            var iso = language switch { "en" => "eng", "fr" => "fra", "ru" => "rus", _ => "und" };
+            await RunTextAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", video, "-i", srt,
+                "-map", "0:v:0", "-map", "0:a:0?", "-map", "1:0", "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
+                "-metadata:s:s:0", "language=" + iso, "-disposition:s:0", "default", "-movflags", "+faststart", result]);
+            File.Move(result, output, overwrite: true);
+        }
+        finally
+        {
+            foreach (var path in new[] { video, srt, result })
+                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
     private static readonly Regex SilenceRegex = new(@"silence_(start|end):\s*(-?\d+(?:\.\d+)?)", RegexOptions.Compiled);
 
     public static bool IsFfmpegAvailable(out string message)

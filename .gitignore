@@ -3,6 +3,7 @@ obj/
 build/
 DIST/
 tools/*.exe
+tools/llama/
 __pycache__/
 *.py[cod]
 tests/**/*.mp3

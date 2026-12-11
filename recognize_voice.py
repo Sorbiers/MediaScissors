@@ -32,6 +32,12 @@ def main():
     from faster_whisper import WhisperModel
 
     request = json.load(sys.stdin)
+    streaming = request.get("stream", False)
+    def emit(event):
+        if streaming:
+            print(json.dumps(event, ensure_ascii=False), flush=True)
+
+    emit({"event": "stage", "message": "Loading the speech model"})
     requested = request.get("device", "auto")
     try:
         cuda_available = ctranslate2.get_cuda_device_count() > 0
@@ -42,22 +48,39 @@ def main():
         print("AUDIOCUTTER_GPU_ATTEMPT", file=sys.stderr, flush=True)
     model = WhisperModel(request.get("model", "small"), device=active_device, compute_type="int8_float16" if active_device == "cuda" else "int8")
     language = None if request["language"] == "auto" else request["language"]
-    if language is None:
+    if language is None and not streaming:
         _, info = model.transcribe(request["input"], language=None, beam_size=1, vad_filter=False)
         language = info.language
     results = []
     with tempfile.TemporaryDirectory(prefix="audio_cutter_") as temp:
         for index, clip in enumerate(request["clips"]):
+            emit({"event": "stage", "message": "Preparing audio"})
             path = str(Path(temp) / f"clip_{index:04d}.wav")
             subprocess.run([request["ffmpeg"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                             "-ss", str(clip["start"]), "-i", request["input"],
                             "-t", str(clip["end"] - clip["start"]), "-map", "0:a:0", "-vn",
                             "-ac", "1", "-ar", "16000", path], check=True, capture_output=True)
-            segments, _ = model.transcribe(path, language=language, beam_size=5, vad_filter=False,
+            emit({"event": "stage", "message": "Recognizing speech"})
+            segments, info = model.transcribe(path, language=language, beam_size=5, vad_filter=False,
                                           condition_on_previous_text=False)
+            if language is None:
+                language = info.language
+            collected = []
+            for segment in segments:
+                collected.append(segment)
+                if segment.text.strip():
+                    emit({"event": "segment", "clip": index, "start": segment.start, "end": segment.end,
+                          "text": segment.text.strip(), "language": language, "device": active_device})
+            segments = collected
             text = " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
-            results.append({"text": text, "name": filename_text(text, request.get("transliterate", True))})
-    json.dump({"language": language, "results": results, "device": active_device}, sys.stdout, ensure_ascii=False)
+            results.append({"text": text, "name": filename_text(text, request.get("transliterate", True)),
+                            "segments": [{"start": segment.start, "end": segment.end, "text": segment.text.strip()}
+                                         for segment in segments if segment.text.strip()]})
+    response = {"language": language, "results": results, "device": active_device}
+    if streaming:
+        emit({"event": "result", "value": response})
+    else:
+        json.dump(response, sys.stdout, ensure_ascii=False)
 
 
 if __name__ == "__main__":

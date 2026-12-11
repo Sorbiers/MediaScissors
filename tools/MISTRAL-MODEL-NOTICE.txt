@@ -1,0 +1,10 @@
+The default offline translation model in the full distribution is
+Mistral Small 3.2 24B Instruct 2506, Q4_K_M GGUF, by Mistral AI and
+lmstudio-community. It is distributed under Apache License 2.0; see
+MISTRAL-APACHE-LICENSE.txt.
+
+Original model: https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506
+GGUF conversion: https://huggingface.co/lmstudio-community/Mistral-Small-3.2-24B-Instruct-2506-GGUF
+
+If a different model was selected at build time, consult that model's own
+license and accompanying notices instead.

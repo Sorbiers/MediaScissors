@@ -5,7 +5,7 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>3.3.0</Version>
+    <Version>3.4.0-beta.1</Version>
     <AssemblyName>MediaScissors</AssemblyName>
     <RootNamespace>AudioCutter</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -15,7 +15,9 @@
     <Content Include="tools\ffmpeg.exe;tools\ffprobe.exe" Condition="Exists('tools\ffmpeg.exe') and Exists('tools\ffprobe.exe')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Link="%(Filename)%(Extension)" />
     <Content Include="recognize_voice.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="install_gpu.bat;install_gpu.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <Resource Include="assets\app_icon.ico" />
+    <Content Include="tools\llama\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Link="llama\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="tools\LLAMA-CPP-LICENSE.txt;tools\MISTRAL-APACHE-LICENSE.txt;tools\MISTRAL-MODEL-NOTICE.txt;tools\QWEN-MODEL-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Link="%(Filename)%(Extension)" />
+    <Resource Include="assets\app_icon.ico;assets\app_icon.png" />
     <Compile Remove="tests\**\*.cs" />
     <Compile Remove="cli\**\*.cs" />
   </ItemGroup>

@@ -18,18 +18,31 @@ internal static class Program
         if (args.Length != 1) throw new ArgumentException("Pass a source file path.");
         var app = new App();
         app.InitializeComponent();
+        if (args[0] == "--subtitles") { SubtitleSmokeTests.Run(); return; }
+        if (args[0] == "--subtitle-video") { Task.Run(SubtitleSmokeTests.RunVideoAsync).GetAwaiter().GetResult(); return; }
+        if (args[0] == "--subtitle-translation") { Task.Run(SubtitleSmokeTests.RunTranslationAsync).GetAwaiter().GetResult(); return; }
+        if (args[0] == "--subtitle-recognition") { Task.Run(SubtitleSmokeTests.RunRecognitionAsync).GetAwaiter().GetResult(); return; }
+        if (args[0] == "--subtitle-offline") { Task.Run(SubtitleSmokeTests.RunOfflineAsync).GetAwaiter().GetResult(); return; }
+        if (args[0] == "--subtitle-user-video") { Task.Run(SubtitleSmokeTests.RunUserVideoAsync).GetAwaiter().GetResult(); return; }
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var window = new MainWindow();
         if (window.Title != "MediaScissors" || ((Button)window.FindName("AboutButton")).Content.ToString() != "MediaScissors")
             throw new Exception("The app name is not displayed correctly.");
-        var version = typeof(App).Assembly.GetName().Version!;
-        if (((TextBlock)window.FindName("AppVersionLabel")).Text != $"v{version.Major}.{version.Minor}.{version.Build}")
+        var version = App.DisplayVersion;
+        if (((TextBlock)window.FindName("AppVersionLabel")).Text != $"v{version}")
             throw new Exception("The app version was not displayed correctly.");
         var about = new AboutWindow();
-        if (((TextBlock)about.FindName("VersionLabel")).Text != $"Version {version.Major}.{version.Minor}.{version.Build}" ||
+        if (((Image)about.FindName("AboutIcon")).Source is not BitmapSource icon || icon.PixelWidth < 50 || icon.PixelHeight < 50)
+            throw new Exception("About icon is not available at sufficient resolution.");
+        if (((TextBlock)about.FindName("VersionLabel")).Text != $"Version {version}" ||
             ((Hyperlink)about.FindName("ProjectLink")).NavigateUri.AbsoluteUri != "https://github.com/Sorbiers/MediaScissors" ||
             ((Hyperlink)about.FindName("DonateLink")).NavigateUri.AbsoluteUri != "https://ko-fi.com/sorbiers")
             throw new Exception("About window version or links are incorrect.");
+        if (args[0] == "--about")
+        {
+            Console.WriteLine("About window icon, version, and links are correct.");
+            return;
+        }
         var type = typeof(MainWindow);
         var staticFlags = BindingFlags.NonPublic | BindingFlags.Static;
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;

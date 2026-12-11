@@ -1,0 +1,193 @@
+using System.Net;
+using System.Net.Http;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using AudioCutter;
+
+internal static class SubtitleSmokeTests
+{
+    public static async Task RunUserVideoAsync()
+    {
+        var input = @"F:\down\pods-The-Future-Mark-Zuckerberg-Is-Trying-To-Build.mp4";
+        using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+        {
+            var watch = Stopwatch.StartNew();
+            try { await VoiceRecognition.RecognizeAsync(input, "auto", [new VoiceRecognition.Range(0, 60)], device: "auto", progress: new ImmediateProgress<VoiceRecognition.ProgressUpdate>(_ => { }), cancellation: cancel.Token); throw new Exception("Cancellation was ignored."); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { if (watch.Elapsed > TimeSpan.FromSeconds(15)) throw new Exception("Cancellation was too slow."); }
+        }
+        using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            var received = false;
+            try
+            {
+                await VoiceRecognition.RecognizeAsync(input, "en", [new VoiceRecognition.Range(0, 60)], device: "auto",
+                    progress: new ImmediateProgress<VoiceRecognition.ProgressUpdate>(update => { if (update.Text is not null) { received = true; cancel.Cancel(); } }), cancellation: cancel.Token);
+                throw new Exception("Cancellation during recognition was ignored.");
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested && received) { }
+        }
+        var reports = new List<VoiceRecognition.ProgressUpdate>();
+        var response = await VoiceRecognition.RecognizeAsync(input, "auto", [new VoiceRecognition.Range(0, 60)], device: "auto", progress: new ImmediateProgress<VoiceRecognition.ProgressUpdate>(reports.Add));
+        var segments = response.Results.Single().Segments!;
+        if (segments.Length < 5 || reports.Count(r => r.Text is not null) != segments.Length || response.Language != "en") throw new Exception("The real video did not produce incremental English recognition progress.");
+        Console.WriteLine($"Recognized {segments.Length} lines from 60 seconds on {response.Device}; progress and cancellation passed.");
+        var model = Environment.GetEnvironmentVariable("MEDIASCISSORS_TEST_GGUF") ?? throw new Exception("Set MEDIASCISSORS_TEST_GGUF for the real-video translation test.");
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        await using var translator = await DirectSubtitleTranslator.StartAsync(model, true, limit.Token);
+        var excerpts = segments.Where(s => s.Start < 12).Take(8).ToArray();
+        var updates = new List<LocalSubtitleTranslator.TranslationProgress>();
+        var translated = await translator.TranslateAsync("en", "ru", excerpts.Select(s => s.Text).ToArray(), limit.Token, new ImmediateProgress<LocalSubtitleTranslator.TranslationProgress>(updates.Add));
+        if (translated.Length != excerpts.Length || translated.Any(string.IsNullOrWhiteSpace) || updates.Count == 0 || updates[^1].Completed != excerpts.Length)
+            throw new Exception("Real-video translation did not complete progressively.");
+        var cues = excerpts.Select((s, i) => new SubtitleCue { Start = Subtitles.FormatTime(s.Start), End = Subtitles.FormatTime(Math.Min(s.End, 12)), Original = s.Text, Translation = translated[i] }).ToArray();
+        var srt = Subtitles.ToSrt(cues, true, 12);
+        var folder = Path.Combine(Path.GetFullPath("build"), "subtitle-video-check-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder);
+        var subtitlePath = Path.Combine(folder, "sample.ru.srt"); var videoPath = Path.Combine(folder, "sample.ru.mp4");
+        await File.WriteAllTextAsync(subtitlePath, srt, new UTF8Encoding(false));
+        await AudioTools.ExportVideoWithSubtitlesAsync(input, videoPath, 0, 12, srt, "ru");
+        Console.WriteLine($"Translated {translated.Length} lines in {updates.Count} updates; saved {subtitlePath} and {videoPath}.");
+        for (var i = 0; i < excerpts.Length; i++) Console.WriteLine($"{excerpts[i].Text} => {translated[i]}");
+    }
+    public static async Task RunOfflineAsync()
+    {
+        var model = Environment.GetEnvironmentVariable("MEDIASCISSORS_TEST_GGUF") ?? @"F:\LMStudio\kronoxxvx\Qwen3.5-4B-Uncensored-HauhauCS-Aggressive\Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf";
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        await using var translator = await DirectSubtitleTranslator.StartAsync(model, true, limit.Token);
+        var result = await translator.TranslateAsync("ru", "fr", ["Привет, как дела?"], limit.Token);
+        if (result.Length != 1 || string.IsNullOrWhiteSpace(result[0])) throw new Exception("Offline translation is empty.");
+        Console.WriteLine("Offline Russian -> French: " + result[0]);
+        var examples = new Dictionary<string, string> { ["en"] = "Good morning, how are you?", ["fr"] = "Bonjour, comment allez-vous ?", ["ru"] = "Доброе утро, как дела?" };
+        foreach (var source in examples.Keys) foreach (var target in examples.Keys)
+        {
+            if (source == target) continue;
+            var output = await translator.TranslateAsync(source, target, [examples[source]], limit.Token);
+            if (output.Length != 1 || string.IsNullOrWhiteSpace(output[0])) throw new Exception($"Offline translation failed for {source}-{target}.");
+            Console.WriteLine($"{source} -> {target}: {output[0]}");
+        }
+    }
+    public static async Task RunRecognitionAsync()
+    {
+        var input = Directory.EnumerateFiles(Path.GetFullPath("build"), "Shall we.mp3", SearchOption.AllDirectories).First();
+        var duration = await AudioTools.GetDurationAsync(input);
+        var response = await VoiceRecognition.RecognizeAsync(input, "en", [new VoiceRecognition.Range(0, duration)], packageDirectory: Path.GetFullPath(@"bin\Release\net8.0-windows"), device: "auto");
+        var segments = response.Results.Single().Segments;
+        if (segments is not { Length: > 0 } || segments.Any(s => s.Start < 0 || s.End <= s.Start || string.IsNullOrWhiteSpace(s.Text)))
+            throw new Exception("Speech recognition did not return timed segments.");
+        Console.WriteLine($"Recognized {segments.Length} timed segment(s) on {response.Device}: {string.Join(" ", segments.Select(s => s.Text))} {response.Notice}");
+    }
+    public static async Task RunTranslationAsync()
+    {
+        var translator = new LocalSubtitleTranslator();
+        var model = "qwen3.5-4b-uncensored-hauhaucs-aggressive";
+        if (!(await translator.GetModelsAsync()).Contains(model)) throw new Exception("Test model unavailable.");
+        Console.WriteLine(await translator.PrepareGpuAsync(model));
+        var inputs = new Dictionary<string, string> { ["en"] = "Hello, how are you?", ["fr"] = "Bonjour, comment allez-vous ?", ["ru"] = "Привет, как дела?" };
+        foreach (var source in inputs.Keys) foreach (var target in inputs.Keys)
+            if (source != target)
+            {
+                var result = await translator.TranslateAsync(model, source, target, [inputs[source]]);
+                Console.WriteLine($"{source} -> {target}: {result[0]}");
+            }
+    }
+
+    public static async Task RunVideoAsync()
+    {
+        var input = Path.GetFullPath(@"build\about-preview\sample.mp4");
+        var output = Path.Combine(Path.GetTempPath(), $"mediascissors-subs-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            var srt = Subtitles.ToSrt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир!" }], false, 2);
+            await AudioTools.ExportVideoWithSubtitlesAsync(input, output, 1, 3, srt, "ru");
+            using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffprobe.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                ArgumentList = { "-v", "error", "-select_streams", "s:0", "-show_entries", "stream=codec_name:stream_tags=language", "-of", "json", output } })!;
+            var json = await process.StandardOutput.ReadToEndAsync(); await process.WaitForExitAsync();
+            if (process.ExitCode != 0 || !json.Contains("mov_text") || !json.Contains("rus")) throw new Exception("Output MP4 has no Russian subtitle stream: " + json);
+            using var extract = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
+                ArgumentList = { "-v", "error", "-i", output, "-map", "0:s:0", "-f", "srt", "-" } })!;
+            var decoded = await extract.StandardOutput.ReadToEndAsync(); await extract.WaitForExitAsync();
+            if (extract.ExitCode != 0 || !decoded.Contains("Привет, мир!") || !decoded.Contains("00:00:00,200 --> 00:00:01,200"))
+                throw new Exception("Exported subtitle text or timing did not round trip: " + decoded);
+            Console.WriteLine("MP4 subtitle stream, Russian language, text, and segment-relative timing passed.");
+        }
+        finally { if (File.Exists(output)) File.Delete(output); }
+    }
+    public static void Run()
+    {
+        var cues = new[] { new SubtitleCue { Start = "00:00:01,234", End = "00:00:03,500", Original = "Привет, мир!", Translation = "Hello, world!" },
+            new SubtitleCue { Start = "00:00:04,000", End = "00:00:06,120", Original = "Merci !", Translation = "Thank you!" } };
+        var original = Subtitles.ToSrt(cues, false, 8);
+        if (!original.Contains("1\r\n00:00:01,234 --> 00:00:03,500\r\nПривет, мир!\r\n\r\n2\r\n") || !original.Contains("Merci !"))
+            throw new Exception("Original subtitles or timing were serialized incorrectly.");
+        if (!Subtitles.ToSrt(cues, true, 8).Contains("Hello, world!")) throw new Exception("Translated subtitles were not serialized.");
+        var invalid = new SubtitleCue { Start = "00:00:03,000", End = "00:00:02,000", Original = "bad" };
+        try { Subtitles.ToSrt([invalid], false, 8); throw new Exception("Invalid timing was accepted."); } catch (InvalidOperationException) { }
+        try { Subtitles.ToSrt([new SubtitleCue { End = "00:00:01,000", Original = "Hi" }], true, 8); throw new Exception("Empty translation was accepted."); } catch (InvalidOperationException) { }
+        var window = new SubtitleWindow("test.mp4", 8, 1, 6, true, true, "fr", "cpu", null);
+        if (window.FindName("CueList") is null || window.FindName("SaveVideoButton") is null) throw new Exception("Subtitle editor could not be created.");
+        if (((CheckBox)window.FindName("PreferGpuBox")).IsChecked != true) throw new Exception("GPU preference should be enabled by default.");
+        if (((FrameworkElement)window.FindName("LmStudioPanel")).Visibility != Visibility.Collapsed) throw new Exception("Unavailable LM Studio controls were shown.");
+        var busy = typeof(SubtitleWindow).GetMethod("Busy", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        busy.Invoke(window, [true, "Testing progress"]);
+        if (((ProgressBar)window.FindName("OperationProgress")).Visibility != Visibility.Visible || ((Button)window.FindName("CancelRecognitionButton")) is null)
+            throw new Exception("Recognition progress controls are missing.");
+        busy.Invoke(window, [false, "Done"]);
+        window.Close();
+        Task.Run(async () =>
+        {
+            using var client = new HttpClient(new TranslationHandler()) { BaseAddress = new Uri("http://localhost/v1/") };
+            var translator = new LocalSubtitleTranslator(client);
+            if ((await translator.GetModelsAsync()).Single() != "test-model") throw new Exception("Local model listing failed.");
+            foreach (var source in new[] { "en", "fr", "ru" }) foreach (var target in new[] { "en", "fr", "ru" })
+                if (source != target && !(await translator.TranslateAsync("test-model", source, target, ["Hello", "Привет"])).SequenceEqual(new[] { "one", "two" }))
+                    throw new Exception($"Translation failed for {source}-{target}.");
+            using var fallbackClient = new HttpClient(new IncompleteTranslationHandler()) { BaseAddress = new Uri("http://localhost/v1/") };
+            var reports = new List<LocalSubtitleTranslator.TranslationProgress>();
+            var translated = await new LocalSubtitleTranslator(fallbackClient).TranslateAsync("test-model", "en", "ru", ["a", "b", "c"], progress: new ImmediateProgress<LocalSubtitleTranslator.TranslationProgress>(reports.Add));
+            if (!translated.SequenceEqual(new[] { "a-translated", "b-translated", "c-translated" }) || reports.Count != 3 || reports[^1].Completed != 3)
+                throw new Exception("Incomplete batches were not retried and progressively reported.");
+            using var cancel = new CancellationTokenSource();
+            var partial = new List<LocalSubtitleTranslator.TranslationProgress>();
+            try
+            {
+                await new LocalSubtitleTranslator(fallbackClient).TranslateAsync("test-model", "en", "ru", ["a", "b", "c"], cancel.Token,
+                    new ImmediateProgress<LocalSubtitleTranslator.TranslationProgress>(update => { partial.Add(update); cancel.Cancel(); }));
+                throw new Exception("Translation cancellation was ignored.");
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { if (partial.Count != 1 || partial[0].Completed != 1) throw new Exception("Completed translation was not reported before cancellation."); }
+        }).GetAwaiter().GetResult();
+        Console.WriteLine("Subtitle editor, SRT timing, multilingual text, validation, and all six translation directions passed.");
+    }
+
+    private sealed class ImmediateProgress<T>(Action<T> callback) : IProgress<T> { public void Report(T value) => callback(value); }
+    private sealed class IncompleteTranslationHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var input = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var prompt = input.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!;
+            var batch = JsonSerializer.Deserialize<string[]>(prompt[(prompt.IndexOf("Input: ", StringComparison.Ordinal) + 7)..])!;
+            var items = batch.Length > 1 ? new[] { "incomplete" } : new[] { batch[0] + "-translated" };
+            var payload = JsonSerializer.Serialize(new { translations = items });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = payload } } } }), Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private sealed class TranslationHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get) return Json("{\"data\":[{\"id\":\"test-model\"}]}");
+            using var input = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            if (input.RootElement.GetProperty("model").GetString() != "test-model") throw new Exception("Wrong model sent.");
+            return Json(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = "{\"translations\":[\"one\",\"two\"]}" } } } }));
+        }
+        private static HttpResponseMessage Json(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
+    }
+}

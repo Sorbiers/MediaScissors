@@ -1,0 +1,65 @@
+<Window x:Class="AudioCutter.SubtitleWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Subtitles" Icon="assets/app_icon.ico" Width="1100" Height="760" MinWidth="900" MinHeight="600" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource AppBackground}" Foreground="#EDF4F4" FontFamily="Segoe UI" Loaded="Window_Loaded">
+  <Grid Margin="20">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <TextBlock FontSize="20" FontWeight="SemiBold" Text="Subtitles" />
+    <WrapPanel Grid.Row="1" Margin="0,14,0,0" VerticalAlignment="Center">
+      <TextBlock Text="Range" VerticalAlignment="Center" Margin="0,0,6,0" />
+      <ComboBox x:Name="ScopeBox" Width="145" Margin="0,0,14,0" SelectedIndex="0" SelectionChanged="Scope_Changed"><ComboBoxItem Content="Entire file" Tag="all"/><ComboBoxItem x:Name="CurrentScope" Content="Current frame" Tag="current"/></ComboBox>
+      <TextBlock Text="Speech language" VerticalAlignment="Center" Margin="0,0,6,0" />
+      <ComboBox x:Name="SourceBox" Width="125" Margin="0,0,8,0" SelectedIndex="0"><ComboBoxItem Content="Auto" Tag="auto"/><ComboBoxItem Content="English" Tag="en"/><ComboBoxItem Content="French" Tag="fr"/><ComboBoxItem Content="Russian" Tag="ru"/></ComboBox>
+      <Button x:Name="RecognizeButton" Content="Recognize speech" Click="Recognize_Click" Background="#175D57" BorderBrush="#55D6BE" />
+      <Button x:Name="CancelRecognitionButton" Content="Cancel recognition" Click="CancelRecognition_Click" IsEnabled="False" Margin="8,0,0,0" />
+    </WrapPanel>
+    <WrapPanel Grid.Row="2" Margin="0,12,0,0">
+      <StackPanel x:Name="LmStudioPanel" Orientation="Horizontal" Visibility="Collapsed">
+        <TextBlock Text="LM Studio model" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <ComboBox x:Name="ModelBox" Width="220" Margin="0,0,6,0" ToolTip="Models reported by the local LM Studio server" />
+        <Button x:Name="RefreshModelsButton" Content="Refresh models" Click="RefreshModels_Click" Margin="0,0,12,0" />
+      </StackPanel>
+      <Button x:Name="CheckServerButton" Content="Check LM Studio" Click="RefreshModels_Click" Margin="0,0,12,0" />
+      <TextBlock Text="Translate to" VerticalAlignment="Center" Margin="0,0,6,0" />
+      <ComboBox x:Name="TargetBox" Width="115" Margin="0,0,8,0" SelectedIndex="0"><ComboBoxItem Content="English" Tag="en"/><ComboBoxItem Content="French" Tag="fr"/><ComboBoxItem Content="Russian" Tag="ru"/></ComboBox>
+      <Button x:Name="TranslateButton" Content="Translate" Click="Translate_Click" />
+      <CheckBox x:Name="PreferGpuBox" Content="Prefer GPU" IsChecked="True" Margin="12,0,0,0" ToolTip="Load new models with GPU offload when possible. Models already loaded in LM Studio keep their existing settings." />
+      <Button x:Name="CancelTranslationButton" Content="Cancel translation" Click="CancelTranslation_Click" IsEnabled="False" Margin="12,0,0,0" />
+    </WrapPanel>
+    <Grid Grid.Row="3" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <ComboBox x:Name="TranslationModeBox" Width="195" SelectedIndex="0" Margin="0,0,8,0" ToolTip="Choose automatic fallback or the offline engine directly">
+        <ComboBoxItem Content="Auto: LM Studio / offline" Tag="auto"/><ComboBoxItem Content="Offline GGUF only" Tag="offline"/><ComboBoxItem x:Name="ServerOnlyOption" Content="LM Studio only" Tag="server" IsEnabled="False" Visibility="Collapsed"/>
+      </ComboBox>
+      <TextBox x:Name="OfflineModelBox" Grid.Column="1" IsReadOnly="True" ToolTip="Selected offline GGUF translation model." />
+      <Button x:Name="BrowseModelButton" Grid.Column="2" Content="Choose GGUF…" Click="BrowseModel_Click" Margin="8,0,0,0" />
+    </Grid>
+    <StackPanel Grid.Row="4" Margin="0,12,0,5">
+      <TextBlock x:Name="EditorStatus" Text="Choose an offline model or refresh LM Studio models. Times are relative to the recognized range." Foreground="{StaticResource MutedText}" TextWrapping="Wrap" />
+      <ProgressBar x:Name="OperationProgress" Height="7" Margin="0,8,0,0" Minimum="0" Maximum="100" Foreground="#55D6BE" Background="#283640" Visibility="Collapsed" />
+      <TextBlock x:Name="ProgressLabel" Foreground="{StaticResource MutedText}" Margin="0,4,0,0" Visibility="Collapsed" />
+      <Grid Margin="3,9,30,0"><Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/></Grid.ColumnDefinitions>
+        <TextBlock Text="START" Foreground="{StaticResource MutedText}"/><TextBlock Grid.Column="1" Text="END" Foreground="{StaticResource MutedText}"/>
+        <TextBlock Grid.Column="2" Text="ORIGINAL" Foreground="{StaticResource MutedText}"/><TextBlock Grid.Column="3" Text="TRANSLATION" Foreground="{StaticResource MutedText}"/>
+      </Grid>
+    </StackPanel>
+    <ListBox x:Name="CueList" Grid.Row="5" Background="#1A2027" BorderBrush="#303944" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Background" Value="Transparent"/></Style></ListBox.ItemContainerStyle>
+      <ListBox.ItemTemplate><DataTemplate>
+        <Grid Margin="3,3,3,3"><Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/></Grid.ColumnDefinitions>
+          <TextBox Text="{Binding Start, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" ToolTip="HH:MM:SS,mmm" />
+          <TextBox Grid.Column="1" Text="{Binding End, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" ToolTip="HH:MM:SS,mmm" />
+          <TextBox Grid.Column="2" Text="{Binding Original, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" Height="55" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+          <TextBox Grid.Column="3" Text="{Binding Translation, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" Height="55" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+          <Button Grid.Column="4" Content="Remove" Tag="{Binding}" Click="Remove_Click" Padding="7,5" />
+        </Grid>
+      </DataTemplate></ListBox.ItemTemplate>
+    </ListBox>
+    <DockPanel Grid.Row="6" Margin="0,14,0,0" LastChildFill="False">
+      <Button x:Name="AddButton" Content="+ Add line" Click="Add_Click" DockPanel.Dock="Left" />
+      <Button Content="Close" IsCancel="True" DockPanel.Dock="Right" Margin="8,0,0,0" />
+      <Button x:Name="SaveVideoButton" Content="Save MP4 with subtitles…" Click="SaveVideo_Click" DockPanel.Dock="Right" Margin="8,0,0,0" />
+      <Button x:Name="SaveSrtButton" Content="Save SRT…" Click="SaveSrt_Click" DockPanel.Dock="Right" Margin="8,0,0,0" Background="#175D57" BorderBrush="#55D6BE" />
+      <ComboBox x:Name="ExportBox" Width="125" DockPanel.Dock="Right" SelectedIndex="0"><ComboBoxItem Content="Original" Tag="original"/><ComboBoxItem Content="Translation" Tag="translation"/></ComboBox>
+    </DockPanel>
+  </Grid>
+</Window>
