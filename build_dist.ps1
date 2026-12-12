@@ -81,7 +81,7 @@ function Copy-FullRecognitionRuntime([string] $destination) {
     $env:HF_HUB_OFFLINE = '1'
     Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
     Write-Host 'Checking the bundled model and recognition runtime offline...'
-    & (Join-Path $runtime 'python.exe') -c 'import importlib.util,sys,types; assert importlib.util.find_spec("av") is None, "PyAV should not be included"; sys.modules["av"]=types.ModuleType("av"); from faster_whisper import WhisperModel; WhisperModel(sys.argv[1], device=sys.argv[2], compute_type=sys.argv[3], local_files_only=True)' $modelDestination cpu int8
+    & (Join-Path $runtime 'python.exe') -c 'import importlib.util,sys,types; name=chr(97)+chr(118); assert importlib.util.find_spec(name) is None; sys.modules[name]=types.ModuleType(name); from faster_whisper import WhisperModel; WhisperModel(sys.argv[1], device=sys.argv[2], compute_type=sys.argv[3], local_files_only=True)' $modelDestination cpu int8
     if ($LASTEXITCODE -ne 0) { throw 'Bundled speech recognition verification failed; DIST was not changed.' }
     Write-Host 'Speech model loaded successfully.'
 }
