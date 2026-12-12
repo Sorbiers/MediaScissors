@@ -12,15 +12,45 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Length != 1) throw new ArgumentException("Provide an audio or video file.");
+        if (args.Length is < 1 or > 2) throw new ArgumentException("Provide a video file and optionally an MP3 to append.");
         var app = new App();
         app.InitializeComponent();
+        app.Startup += (_, _) => typeof(App).GetProperty("StartupArguments")!.GetSetMethod(true)!.Invoke(app, [Array.Empty<string>()]);
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var window = new MainWindow();
+        Console.WriteLine("Checking playback...");
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;
         var type = typeof(MainWindow);
+        type.GetField("_startupHandled", flags)!.SetValue(window, true);
         var player = (MediaPlayer)type.GetField("_player", flags)!.GetValue(window)!;
         player.Volume = 0;
+        if (args.Length == 2)
+        {
+            void WaitFor(Task task)
+            {
+                var wait = new DispatcherFrame();
+                var poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+                var deadline = DateTime.UtcNow.AddSeconds(45);
+                poll.Tick += (_, _) => { if (task.IsCompleted || DateTime.UtcNow > deadline) wait.Continue = false; };
+                poll.Start(); Dispatcher.PushFrame(wait); poll.Stop();
+                if (!task.IsCompleted) throw new Exception("Timeline operation timed out.");
+                task.GetAwaiter().GetResult();
+            }
+            Console.WriteLine("Loading timeline...");
+            WaitFor((Task)type.GetMethod("LoadSourceAsync", flags)!.Invoke(window, [args[0]])!);
+            var windows = (ObservableCollection<CutClip>)type.GetField("_clips", flags)!.GetValue(window)!;
+            var before = windows.Single();
+            before.SetRange(.2, .8);
+            Console.WriteLine("Appending file...");
+            WaitFor((Task)type.GetMethod("AppendSourceAsync", flags)!.Invoke(window, [args[1]])!);
+            if (!ReferenceEquals(before, windows.Single()) || before.Start != .2 || before.End != .8) throw new Exception("Appending changed existing segments.");
+            if ((double)type.GetField("_duration", flags)!.GetValue(window)! < 3.5) throw new Exception("Appending did not extend the timeline.");
+            var temporary = (string)type.GetField("_temporarySource", flags)!.GetValue(window)!;
+            type.GetMethod("OnClosing", flags, [typeof(object), typeof(System.ComponentModel.CancelEventArgs)])!.Invoke(window, [window, new System.ComponentModel.CancelEventArgs()]);
+            if (File.Exists(temporary)) throw new Exception("Temporary timeline was not cleaned up.");
+            Console.WriteLine("Append preserved segments and cleaned up the temporary timeline.");
+            return;
+        }
         type.GetField("_sourceFile", flags)!.SetValue(window, args[0]);
         var opened = false;
         var failed = false;
@@ -88,12 +118,12 @@ internal static class Program
         multiple.IsChecked = true;
         type.GetField("_hasVideo", flags)!.SetValue(window, true);
         var audioSave = (Button)window.FindName("SaveSelectedButton");
-        var videoSave = (Button)window.FindName("SaveAllVideoButton");
+        var allSegments = (Button)window.FindName("PlayAllSegmentsButton");
         var summary = (TextBlock)window.FindName("SelectionSummary");
         var bitrate = (ComboBox)window.FindName("BitrateBox");
         var update = type.GetMethod("UpdateBatchControls", flags)!;
         update.Invoke(window, null);
-        if (audioSave.Content.ToString() != "Save selected (2)" || videoSave.Content.ToString() != "Save selected (2) as video" || !audioSave.IsEnabled || !videoSave.IsEnabled)
+        if (audioSave.Content.ToString() != "Save selected (2) as…" || !audioSave.IsEnabled || !allSegments.IsEnabled)
             throw new Exception("Selected counts or export button state are incorrect.");
         if (summary.Text != $"Selected: 00:00.800 · MP3 ≈ {19.2:0.#} KB")
             throw new Exception("The selected duration or MP3 estimate is incorrect: " + summary.Text);
@@ -108,14 +138,25 @@ internal static class Program
         bitrate.SelectedIndex = 5;
         firstBatch.IncludeInPlayback = lastBatch.IncludeInPlayback = false;
         update.Invoke(window, null);
-        if (audioSave.IsEnabled || videoSave.IsEnabled || audioSave.Content.ToString() != "Save selected (0)")
+        if (audioSave.IsEnabled || !allSegments.IsEnabled || audioSave.Content.ToString() != "Save selected (0) as…")
             throw new Exception("Empty selection did not disable export.");
         if (summary.Text != "Selected: 00:00.000 · MP3 ≈ 0 KB")
             throw new Exception("Empty selection did not clear the duration and estimate: " + summary.Text);
         firstBatch.IncludeInPlayback = lastBatch.IncludeInPlayback = true;
         update.Invoke(window, null);
+        type.GetMethod("PlayAllSegments_Click", flags)!.Invoke(window, [allSegments, new RoutedEventArgs()]);
+        if (!firstBatch.IsPlaying || !allSegments.Content.ToString()!.Contains("Stop")) throw new Exception("All-segment playback did not start in timeline order.");
+        var allQueue = (Queue<CutClip>)type.GetField("_playQueue", flags)!.GetValue(window)!;
+        if (!allQueue.Contains(skipped)) throw new Exception("All-segment playback omitted an unchecked segment.");
+        type.GetMethod("PlayAllSegments_Click", flags)!.Invoke(window, [allSegments, new RoutedEventArgs()]);
+        if (firstBatch.IsPlaying) throw new Exception("All-segment playback did not stop.");
+
+        var audioOptions = new SaveSelectionWindow(false);
+        if (((RadioButton)audioOptions.FindName("VideoOption")).IsEnabled || audioOptions.Merge || audioOptions.Video) throw new Exception("Audio-only save options are incorrect.");
+        audioOptions.Close();
 
         var folder = Path.Combine(Environment.CurrentDirectory, "build", "selection-test-" + Guid.NewGuid().ToString("N"));
+        Console.WriteLine("Checking selected exports...");
         Directory.CreateDirectory(folder);
         try
         {
@@ -129,9 +170,11 @@ internal static class Program
                 poll.Start(); Dispatcher.PushFrame(wait); poll.Stop();
                 if ((bool)type.GetField("_isBusy", flags)!.GetValue(window)!) throw new Exception("Batch export timed out.");
             }
-            type.GetMethod("SaveSelected_Click", flags)!.Invoke(window, [audioSave, new RoutedEventArgs()]);
+            type.GetMethod("SaveAll_Click", flags)!.Invoke(window, [audioSave, new RoutedEventArgs()]);
+            Console.WriteLine("Saving selected MP3...");
             WaitForExport();
-            type.GetMethod("SaveAllVideo_Click", flags)!.Invoke(window, [videoSave, new RoutedEventArgs()]);
+            type.GetMethod("SaveAllVideo_Click", flags)!.Invoke(window, [audioSave, new RoutedEventArgs()]);
+            Console.WriteLine("Saving selected video...");
             WaitForExport();
             foreach (var extension in new[] { ".mp3", ".mp4" })
             {
@@ -143,9 +186,9 @@ internal static class Program
             lastBatch.IncludeInPlayback = false;
             multiple.IsChecked = false;
             update.Invoke(window, null);
-            if (audioSave.Content.ToString() != "Save selected (1)" || !audioSave.IsEnabled)
+            if (audioSave.Content.ToString() != "Save selected (1) as…" || !audioSave.IsEnabled)
                 throw new Exception("Single mode did not select the current frame for export.");
-            type.GetMethod("SaveAllVideo_Click", flags)!.Invoke(window, [videoSave, new RoutedEventArgs()]);
+            type.GetMethod("SaveAllVideo_Click", flags)!.Invoke(window, [audioSave, new RoutedEventArgs()]);
             WaitForExport();
             if (!File.Exists(Path.Combine(folder, "001_last_002.mp4")))
                 throw new Exception("Single video export did not use the configured folder or protect the existing file.");

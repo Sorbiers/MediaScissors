@@ -104,13 +104,13 @@ internal static class SubtitleSmokeTests
         try
         {
             var srt = Subtitles.ToSrt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир!" }], false, 2);
-            var vtt = Subtitles.ToVtt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир!" }], false, 2);
+            var vtt = Subtitles.ToVtt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир! A & B <C> --> D" }], false, 2);
             await File.WriteAllTextAsync(vttPath, vtt, new UTF8Encoding(false));
             using var vttExtract = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe")) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
                 ArgumentList = { "-v", "error", "-i", vttPath, "-f", "srt", "-" } })!;
             var decodedVtt = await vttExtract.StandardOutput.ReadToEndAsync(); await vttExtract.WaitForExitAsync();
-            if (vttExtract.ExitCode != 0 || !decodedVtt.Contains("Привет, мир!") || !decodedVtt.Contains("00:00:00,200 --> 00:00:01,200"))
+            if (vttExtract.ExitCode != 0 || !decodedVtt.Contains("Привет, мир! A & B <C> --> D") || !decodedVtt.Contains("00:00:00,200 --> 00:00:01,200"))
                 throw new Exception("WebVTT text or timing did not round trip: " + decodedVtt);
             await AudioTools.ExportVideoWithSubtitlesAsync(input, output, 1, 3, srt, "ru");
             using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffprobe.exe")) {
@@ -150,6 +150,9 @@ internal static class SubtitleSmokeTests
         var vtt = Subtitles.ToVtt(cues, false, 8);
         if (!vtt.StartsWith("WEBVTT\r\n\r\n1\r\n00:00:01.234 --> 00:00:03.500\r\nПривет, мир!\r\n\r\n2\r\n") || !vtt.Contains("Merci !"))
             throw new Exception("WebVTT header, timing, or text were serialized incorrectly.");
+        var special = new SubtitleCue { Start = "00:00:00,000", End = "00:00:01,000", Original = "A & B <C> --> D" };
+        if (!Subtitles.ToVtt([special], false, 1).Contains("A &amp; B &lt;C&gt; --&gt; D") || !Subtitles.ToSrt([special], false, 1).Contains(special.Original))
+            throw new Exception("WebVTT special characters were not escaped correctly.");
         var invalid = new SubtitleCue { Start = "00:00:03,000", End = "00:00:02,000", Original = "bad" };
         try { Subtitles.ToSrt([invalid], false, 8); throw new Exception("Invalid timing was accepted."); } catch (InvalidOperationException) { }
         try { Subtitles.ToSrt([new SubtitleCue { End = "00:00:01,000", Original = "Hi" }], true, 8); throw new Exception("Empty translation was accepted."); } catch (InvalidOperationException) { }

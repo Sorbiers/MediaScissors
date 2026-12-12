@@ -26,11 +26,15 @@ public partial class MainWindow : Window
     private readonly MediaPlayer _player = new();
     private readonly DispatcherTimer _playbackTimer;
     private string? _sourceFile;
+    private readonly List<AudioTools.SourcePart> _sourceParts = [];
+    private string? _temporarySource;
+    private string? OriginalSource => _sourceParts.Count > 0 ? _sourceParts[0].Path : _sourceFile;
     private double _duration;
     private int? _sourceSampleRate;
     private CutClip? _activeClip;
     private CutClip? _playingClip;
     private Queue<CutClip>? _playQueue;
+    private bool _playingAllSegments;
     private double? _stopAt;
     private bool _isPlaying;
     private bool _isBusy;
@@ -99,6 +103,61 @@ public partial class MainWindow : Window
         await LoadSourceAsync(dialog.FileName);
     }
 
+    private async void AppendFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sourceFile is null || _isBusy) return;
+        var dialog = new OpenFileDialog { Title = "Append audio or video", Filter = "Audio and video (*.mp3;*.mp4)|*.mp3;*.mp4", CheckFileExists = true, InitialDirectory = _lastOpenFolder };
+        if (dialog.ShowDialog(this) != true) return;
+        await AppendSourceAsync(dialog.FileName);
+    }
+
+    private async Task AppendSourceAsync(string fileName)
+    {
+        if (_sourceFile is null || _isBusy) return;
+        var path = Path.GetFullPath(fileName);
+        string? temporary = null;
+        try
+        {
+            StopPlayback(); SetBusy(true, "Appending file and preparing the timeline…");
+            var durationTask = AudioTools.GetDurationAsync(path);
+            var videoTask = AudioTools.HasVideoAsync(path);
+            await Task.WhenAll(durationTask, videoTask);
+            var parts = _sourceParts.Append(new AudioTools.SourcePart(path, durationTask.Result, videoTask.Result)).ToArray();
+            temporary = Path.Combine(Path.GetTempPath(), $"mediascissors-timeline-{Guid.NewGuid():N}" + (parts.Any(p => p.HasVideo) ? ".mp4" : ".wav"));
+            await AudioTools.AppendSourcesAsync(parts, temporary);
+            var newDurationTask = AudioTools.GetDurationAsync(temporary);
+            var peaksTask = AudioTools.ReadPeaksAsync(temporary);
+            await Task.WhenAll(newDurationTask, peaksTask);
+            var oldTemporary = _temporarySource;
+            _player.Close();
+            _sourceFile = _temporarySource = temporary; temporary = null;
+            _sourceParts.Add(parts[^1]); _lastOpenFolder = Path.GetDirectoryName(path);
+            _duration = newDurationTask.Result; _hasVideo = parts.Any(p => p.HasVideo);
+            ++_previewGeneration; _firstFrameTime = _lastFrameTime = null;
+            VideoStillImage.Source = FirstFrameImage.Source = LastFrameImage.Source = null;
+            VideoPanel.Visibility = _hasVideo ? Visibility.Visible : Visibility.Collapsed;
+            Waveform.CanSaveVideo = _hasVideo;
+            FileLabel.Text = $"{OriginalSource}  (+{_sourceParts.Count - 1} appended)";
+            FileLabel.ToolTip = string.Join("\n", _sourceParts.Select(p => p.Path));
+            DurationLabel.Text = TimeFormat.Short(_duration); Waveform.Duration = _duration; Waveform.SetPeaks(peaksTask.Result);
+            _player.Open(new Uri(_sourceFile));
+            RefreshWaveform(); RefreshSelectionPreview();
+            DeleteTemporarySource(oldTemporary);
+            StatusLabel.Text = _hasVideo ? "File appended. The temporary combined timeline uses re-encoded video and audio." : "File appended to the timeline.";
+        }
+        catch (Exception exception) { ShowError("Could not append the file. The current timeline was kept.\n\n" + exception.Message); }
+        finally { DeleteTemporarySource(temporary); SetBusy(false); }
+    }
+
+    private static void DeleteTemporarySource(string? path)
+    {
+        if (path is null) return;
+        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private bool IsSourcePath(string path) => _sourceParts.Any(part => Path.GetFullPath(part.Path).Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)) ||
+        (_sourceFile is not null && Path.GetFullPath(_sourceFile).Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
+
     private void Window_DragOver(object sender, DragEventArgs e)
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
@@ -157,7 +216,10 @@ public partial class MainWindow : Window
             var videoTask = AudioTools.HasVideoAsync(path);
             await Task.WhenAll(durationTask, peaksTask, bitrateTask, sampleRateTask, metadataTask, videoTask);
 
-            _sourceFile = path;
+            var oldTemporary = _temporarySource;
+            _player.Close();
+            _sourceFile = path; _temporarySource = null;
+            _sourceParts.Clear(); _sourceParts.Add(new AudioTools.SourcePart(path, durationTask.Result, videoTask.Result));
             _lastOpenFolder = Path.GetDirectoryName(path);
             _duration = durationTask.Result;
             _sourceSampleRate = sampleRateTask.Result;
@@ -172,6 +234,7 @@ public partial class MainWindow : Window
             ComfyModels.Text = metadata is null ? "" : "Models: " + (metadata.Models.Count == 0 ? "not specified" : string.Join(", ", metadata.Models));
             ComfyPrompt.Text = metadata?.Prompt ?? "";
             FileLabel.Text = path;
+            FileLabel.ToolTip = null;
             SourceBitrateLabel.Text = bitrateTask.Result is long bitrate
                 ? $"Source audio bitrate: {bitrate / 1000.0:0.#} kbps"
                 : "Source audio bitrate: unavailable";
@@ -180,9 +243,10 @@ public partial class MainWindow : Window
             Waveform.Duration = _duration;
             Waveform.SetPeaks(peaksTask.Result);
             _player.Open(new Uri(_sourceFile));
+            DeleteTemporarySource(oldTemporary);
 
             _clips.Clear();
-            var clip = NewClip(Path.GetFileNameWithoutExtension(_sourceFile), 0, _duration);
+            var clip = NewClip(Path.GetFileNameWithoutExtension(OriginalSource ?? ""), 0, _duration);
             _clips.Add(clip);
             SelectClip(clip);
             MultipleToggle.IsChecked = false;
@@ -242,10 +306,22 @@ public partial class MainWindow : Window
     private void PlayAllSelected_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy || _sourceFile is null) return;
-        if (_playQueue is not null) { StopPlayback(); return; }
+        if (_playQueue is not null && !_playingAllSegments) { StopPlayback(); return; }
         var selected = _clips.Where(clip => clip.IncludeInPlayback).OrderBy(clip => clip.Start).ToArray();
         if (selected.Length == 0) { StatusLabel.Text = "Select at least one frame to play."; return; }
+        _playingAllSegments = false;
         _playQueue = new Queue<CutClip>(selected);
+        AdvanceOrStopPlayback();
+    }
+
+    private void PlayAllSegments_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _sourceFile is null) return;
+        if (_playQueue is not null && _playingAllSegments) { StopPlayback(); return; }
+        var clips = _clips.OrderBy(clip => clip.Start).ToArray();
+        if (clips.Length == 0) return;
+        _playingAllSegments = true;
+        _playQueue = new Queue<CutClip>(clips);
         AdvanceOrStopPlayback();
     }
 
@@ -350,7 +426,7 @@ public partial class MainWindow : Window
             InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(source), OverwritePrompt = true
         };
         if (dialog.ShowDialog(this) != true) return;
-        if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase)) { ShowError("Choose a different filename so the source file is preserved."); return; }
+        if (IsSourcePath(dialog.FileName)) { ShowError("Choose a different filename so the source file is preserved."); return; }
         _lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
         try
         {
@@ -387,6 +463,7 @@ public partial class MainWindow : Window
         else _player.Pause();
         _isPlaying = false;
         _playQueue = null;
+        _playingAllSegments = false;
         VideoStillImage.Visibility = Visibility.Visible;
         if (_playingClip is not null) _playingClip.IsPlaying = false;
         _playingClip = null;
@@ -429,7 +506,7 @@ public partial class MainWindow : Window
         if (!multiple && _playQueue is not null) StopPlayback();
         if (!multiple && _clips.Count == 0 && _sourceFile is not null)
         {
-            var clip = NewClip(Path.GetFileNameWithoutExtension(_sourceFile), 0, _duration);
+            var clip = NewClip(Path.GetFileNameWithoutExtension(OriginalSource ?? ""), 0, _duration);
             _clips.Add(clip);
             SelectClip(clip);
         }
@@ -450,7 +527,7 @@ public partial class MainWindow : Window
             ? (0, _duration)
             : FramePlacement.FindGap(_duration, _clips.Select(clip => (clip.Start, clip.End)), _activeClip?.End);
         if (range is null) { StatusLabel.Text = "No empty space large enough for a new cutting window."; return; }
-        var clip = NewClip($"{Path.GetFileNameWithoutExtension(_sourceFile)}_{_clips.Count + 1:00}", range.Value.Start, range.Value.End);
+        var clip = NewClip($"{Path.GetFileNameWithoutExtension(OriginalSource)}_{_clips.Count + 1:00}", range.Value.Start, range.Value.End);
         var index = 0;
         while (index < _clips.Count && _clips[index].Start <= clip.Start) index++;
         _clips.Insert(index, clip);
@@ -480,7 +557,7 @@ public partial class MainWindow : Window
                 return;
             }
             _clips.Clear();
-            var stem = Path.GetFileNameWithoutExtension(_sourceFile);
+            var stem = Path.GetFileNameWithoutExtension(OriginalSource);
             foreach (var (range, index) in ranges.Select((range, index) => (range, index + 1)))
                 _clips.Add(NewClip($"{stem}_{index:000}", range.Start, range.End));
             SelectClip(_clips[0]);
@@ -543,7 +620,13 @@ public partial class MainWindow : Window
 
     private async void SaveSelected_Click(object sender, RoutedEventArgs e)
     {
-        if (MultipleToggle.IsChecked == true) SaveAll_Click(sender, e);
+        var selected = ClipsForSave();
+        if (_sourceFile is null || selected.Length == 0 || _isBusy) return;
+        var options = new SaveSelectionWindow(_hasVideo) { Owner = this };
+        if (options.ShowDialog() != true) return;
+        if (options.Merge) await SaveMergedAsync(selected, options.Video);
+        else if (options.Video) SaveAllVideo_Click(sender, e);
+        else if (MultipleToggle.IsChecked == true) SaveAll_Click(sender, e);
         else if (_activeClip is not null) await SaveClipAsync(_activeClip);
     }
 
@@ -552,6 +635,45 @@ public partial class MainWindow : Window
         if ((sender as FrameworkElement)?.Tag is not CutClip clip) return;
         SelectClip(clip);
         await SaveClipAsync(clip);
+    }
+
+    private async Task SaveMergedAsync(CutClip[] clips, bool video)
+    {
+        if (_sourceFile is null || clips.Length == 0 || _isBusy || (video && !_hasVideo)) return;
+        clips = clips.OrderBy(clip => clip.Start).ToArray();
+        var quality = SelectedBitrate();
+        var extension = video ? ".mp4" : ".mp3";
+        var baseName = Path.ChangeExtension(FilenameFormatter.Format(clips[0].Name, _clips.IndexOf(clips[0]) + 1, clips[0].Language, quality, _settings), extension);
+        var folder = ConfiguredSaveFolder();
+        string target;
+        var overwrite = false;
+        if (folder is null)
+        {
+            var dialog = new SaveFileDialog { Title = "Save merged segments", Filter = video ? "MP4 video (*.mp4)|*.mp4" : "MP3 audio (*.mp3)|*.mp3", DefaultExt = extension, AddExtension = true,
+                FileName = baseName, InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), OverwritePrompt = true };
+            if (dialog.ShowDialog(this) != true) return;
+            target = dialog.FileName; folder = Path.GetDirectoryName(target)!; overwrite = true;
+        }
+        else
+        {
+            if (!Directory.Exists(folder)) { ShowError("The configured save folder is not available: " + folder); return; }
+            target = Path.Combine(folder, baseName);
+            for (var suffix = 2; Path.Exists(target); suffix++) target = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(baseName)}_{suffix:000}{extension}");
+        }
+        _lastSaveFolder = folder;
+        if (IsSourcePath(target)) { ShowError("Choose a different filename so the source file is preserved."); return; }
+        var tags = clips.Length == 1 ? TagsFor(clips[0]) : _settings.AddTags
+            ? new AudioTools.TrackTags(string.Join(" ", clips.Select(c => c.Title).Where(t => !string.IsNullOrWhiteSpace(t))), _settings.DefaultArtist, _settings.DefaultAlbum) : null;
+        try
+        {
+            SetBusy(true, "Saving merged segments…");
+            var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
+            await AudioTools.ExportMergedAsync(_sourceFile, target, clips.Select(c => new AudioTools.MediaRange(c.Start, c.End)).ToArray(), video, quality,
+                AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate), tags, AddVideoCover, overwrite);
+            StatusLabel.Text = "Saved " + Path.GetFileName(target);
+        }
+        catch (Exception exception) { ShowError("Could not save merged segments.\n\n" + exception.Message); }
+        finally { SetBusy(false); }
     }
 
     private void RemoveClip_Click(object sender, RoutedEventArgs e)
@@ -606,7 +728,7 @@ public partial class MainWindow : Window
         var folder = ConfiguredSaveFolder();
         if (folder is null)
         {
-            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP3 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP3 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
             if (dialog.ShowDialog(this) != true) return;
             folder = dialog.FolderName;
         }
@@ -639,7 +761,7 @@ public partial class MainWindow : Window
         var folder = ConfiguredSaveFolder();
         if (folder is null)
         {
-            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP4 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP4 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
             if (dialog.ShowDialog(this) != true) return;
             folder = dialog.FolderName;
         }
@@ -689,12 +811,12 @@ public partial class MainWindow : Window
             DefaultExt = ".mp3",
             AddExtension = true,
             FileName = fileName,
-            InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile),
+            InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource),
             OverwritePrompt = true,
         };
         if (dialog.ShowDialog(this) != true) return;
         _lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
-        if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(_sourceFile), StringComparison.OrdinalIgnoreCase))
+        if (IsSourcePath(dialog.FileName))
         {
             ShowError("Choose a different file name so the source file is preserved.");
             return;
@@ -781,12 +903,14 @@ public partial class MainWindow : Window
 
     private void UpdateBatchControls()
     {
-        if (SelectAllClips is null || PlayAllSelectedButton is null || SaveAllVideoButton is null || SelectionSummary is null) return;
+        if (SelectAllClips is null || PlayAllSelectedButton is null || PlayAllSegmentsButton is null || SelectionSummary is null) return;
         var selected = _clips.Count(clip => clip.IncludeInPlayback);
         SelectAllClips.IsChecked = _clips.Count == 0 || selected == 0 ? false : selected == _clips.Count ? true : null;
         SelectAllClips.IsEnabled = !_isBusy && _sourceFile is not null && _clips.Count > 0;
-        PlayAllSelectedButton.Content = _playQueue is null ? "▶ Play all selected" : "■ Stop all";
+        PlayAllSelectedButton.Content = _playQueue is not null && !_playingAllSegments ? "■ Stop all" : "▶ Play all selected";
         PlayAllSelectedButton.IsEnabled = !_isBusy && _sourceFile is not null && (_playQueue is not null || selected > 0);
+        PlayAllSegmentsButton.Content = _playQueue is not null && _playingAllSegments ? "■ Stop segments" : "▶  Play all segments";
+        PlayAllSegmentsButton.IsEnabled = !_isBusy && _sourceFile is not null && _clips.Count > 0;
         var clips = ClipsForSave();
         var saveCount = clips.Length;
         var duration = clips.Sum(clip => clip.Length);
@@ -794,10 +918,8 @@ public partial class MainWindow : Window
         var bytes = duration * kbps * 1000 / 8;
         var size = bytes >= 1_000_000 ? $"{bytes / 1_000_000:0.##} MB" : $"{bytes / 1000:0.#} KB";
         SelectionSummary.Text = $"Selected: {TimeFormat.Short(duration)} · MP3 ≈ {size}";
-        SaveSelectedButton.Content = $"Save selected ({saveCount})";
-        SaveAllVideoButton.Content = $"Save selected ({saveCount}) as video";
+        SaveSelectedButton.Content = $"Save selected ({saveCount}) as…";
         SaveSelectedButton.IsEnabled = !_isBusy && _sourceFile is not null && saveCount > 0;
-        SaveAllVideoButton.IsEnabled = !_isBusy && _sourceFile is not null && _hasVideo && saveCount > 0;
     }
 
     private CutClip NewClip(string name, double start, double end)
@@ -849,7 +971,7 @@ public partial class MainWindow : Window
         var optionsDialog = new IndexPictureWindow(clip.Length) { Owner = this };
         if (optionsDialog.ShowDialog() != true || optionsDialog.Options is not { } options) return;
         var save = new SaveFileDialog { Title = "Save index picture", Filter = "PNG image (*.png)|*.png", DefaultExt = ".png", AddExtension = true,
-            FileName = FrameBaseName(clip) + "_index.png", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), OverwritePrompt = true };
+            FileName = FrameBaseName(clip) + "_index.png", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), OverwritePrompt = true };
         if (save.ShowDialog(this) != true) return;
         var source = _sourceFile;
         if (string.Equals(Path.GetFullPath(save.FileName), Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase)) { ShowError("Choose a different filename so the source file is preserved."); return; }
@@ -874,7 +996,7 @@ public partial class MainWindow : Window
     private async Task SaveAllFramesAsync(CutClip clip)
     {
         if (_sourceFile is null || !_hasVideo || _isBusy) return;
-        var dialog = new OpenFolderDialog { Title = "Choose a parent folder for the video frames", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), Multiselect = false };
+        var dialog = new OpenFolderDialog { Title = "Choose a parent folder for the video frames", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
         if (dialog.ShowDialog(this) != true) return;
         var source = _sourceFile; var start = clip.Start; var end = clip.End;
         _lastSaveFolder = dialog.FolderName;
@@ -910,9 +1032,9 @@ public partial class MainWindow : Window
     {
         if (_sourceFile is null || !_hasVideo || _isBusy) return;
         var mp3Name = FilenameFormatter.Format(clip.Name, Math.Max(1, _clips.IndexOf(clip) + 1), clip.Language, SelectedBitrate(), _settings);
-        var dialog = new SaveFileDialog { Title = "Save video fragment", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true, FileName = Path.ChangeExtension(mp3Name, ".mp4"), InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(_sourceFile), OverwritePrompt = true };
+        var dialog = new SaveFileDialog { Title = "Save video fragment", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true, FileName = Path.ChangeExtension(mp3Name, ".mp4"), InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), OverwritePrompt = true };
         if (dialog.ShowDialog(this) != true) return;
-        if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(_sourceFile), StringComparison.OrdinalIgnoreCase)) { ShowError("Choose a different filename so the source file is preserved."); return; }
+        if (IsSourcePath(dialog.FileName)) { ShowError("Choose a different filename so the source file is preserved."); return; }
         _lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
         try { SetBusy(true, "Saving video fragment…"); await AudioTools.ExportVideoAsync(_sourceFile, dialog.FileName, clip.Start, clip.End); StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}"; }
         catch (Exception exception) { ShowError("Could not save the video fragment.\n\n" + exception.Message); }
@@ -944,7 +1066,7 @@ public partial class MainWindow : Window
 
     private string? ConfiguredSaveFolder() => _settings.SaveMode switch
     {
-        "Source" => _sourceFile is null ? null : Path.GetDirectoryName(_sourceFile),
+        "Source" => OriginalSource is null ? null : Path.GetDirectoryName(OriginalSource),
         "Folder" => _settings.SaveFolder,
         _ => null,
     };
@@ -971,7 +1093,7 @@ public partial class MainWindow : Window
         if (_sourceFile is null || _isBusy) return;
         var language = (LanguageBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
         new SubtitleWindow(_sourceFile, _duration, _activeClip?.Start ?? 0, _activeClip?.End ?? _duration,
-            _activeClip is not null, _hasVideo, language, _settings.RecognitionDevice, _lastSaveFolder, _settings)
+            _activeClip is not null, _hasVideo, language, _settings.RecognitionDevice, _lastSaveFolder, _settings, _sourceParts.Select(part => part.Path).ToArray())
             { Owner = this }.ShowDialog();
     }
 
@@ -985,6 +1107,7 @@ public partial class MainWindow : Window
     private void LoadButtonState(bool enabled)
     {
         LoadFileButton.IsEnabled = enabled;
+        AppendFileButton.IsEnabled = enabled && _sourceFile is not null;
         SettingsButton.IsEnabled = enabled;
         SubtitlesButton.IsEnabled = enabled && _sourceFile is not null;
         PlayButton.IsEnabled = enabled && _sourceFile is not null;
@@ -1012,5 +1135,6 @@ public partial class MainWindow : Window
     {
         _playbackTimer.Stop();
         _player.Close();
+        DeleteTemporarySource(_temporarySource);
     }
 }

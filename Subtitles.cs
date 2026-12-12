@@ -65,7 +65,11 @@ public static partial class Subtitles
             if (text.Contains("\n\n", StringComparison.Ordinal)) throw new InvalidOperationException("Subtitle text cannot contain empty lines.");
             var startTime = FormatTime(start / 1000d);
             var endTime = FormatTime(end / 1000d);
-            if (webVtt) { startTime = startTime.Replace(',', '.'); endTime = endTime.Replace(',', '.'); }
+            if (webVtt)
+            {
+                startTime = startTime.Replace(',', '.'); endTime = endTime.Replace(',', '.');
+                text = text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+            }
             lines.Add($"{lines.Count + 1}\r\n{startTime} --> {endTime}\r\n{text.Replace("\n", "\r\n")}\r\n");
             previousStart = start;
         }

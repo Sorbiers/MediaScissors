@@ -14,6 +14,8 @@ namespace AudioCutter;
 public partial class SubtitleWindow : Window
 {
     private readonly string _source;
+    private readonly string _displaySource;
+    private readonly string[] _protectedSources;
     private readonly double _duration, _clipStart, _clipEnd;
     private readonly bool _hasVideo;
     private readonly string _device;
@@ -36,10 +38,11 @@ public partial class SubtitleWindow : Window
         public void Report(T value) { if (dispatcher.CheckAccess()) update(value); else dispatcher.Invoke(() => update(value)); }
     }
 
-    public SubtitleWindow(string source, double duration, double clipStart, double clipEnd, bool hasClip, bool hasVideo, string language, string device, string? lastFolder, AppSettings? settings = null)
+    public SubtitleWindow(string source, double duration, double clipStart, double clipEnd, bool hasClip, bool hasVideo, string language, string device, string? lastFolder, AppSettings? settings = null, IReadOnlyList<string>? protectedSources = null)
     {
         InitializeComponent();
-        _source = source; _duration = duration; _clipStart = clipStart; _clipEnd = clipEnd; _hasVideo = hasVideo; _device = device; _lastFolder = lastFolder; _settings = settings;
+        _source = source; _protectedSources = protectedSources?.Append(source).ToArray() ?? [source]; _displaySource = protectedSources?.FirstOrDefault() ?? source;
+        _duration = duration; _clipStart = clipStart; _clipEnd = clipEnd; _hasVideo = hasVideo; _device = device; _lastFolder = lastFolder; _settings = settings;
         var bundled = Path.Combine(AppContext.BaseDirectory, "models", "translation", "model.gguf");
         var compact = Path.Combine(AppContext.BaseDirectory, "models", "translation", "Qwen3.5-4B-Q4_K_M.gguf");
         OfflineModelBox.Text = File.Exists(settings?.SubtitleTranslationModel) ? settings!.SubtitleTranslationModel : File.Exists(compact) ? compact : File.Exists(bundled) ? bundled : "";
@@ -275,8 +278,9 @@ public partial class SubtitleWindow : Window
         {
             var export = ContentForExport(); if (export is null) return; var (content, language) = export.Value;
             var dialog = new SaveFileDialog { Title = "Save subtitles", Filter = "SubRip subtitles (*.srt)|*.srt|WebVTT subtitles (*.vtt)|*.vtt", DefaultExt = ".srt", AddExtension = true,
-                FileName = Path.GetFileNameWithoutExtension(_source) + "_" + language, InitialDirectory = _lastFolder ?? Path.GetDirectoryName(_source), OverwritePrompt = true };
+                FileName = Path.GetFileNameWithoutExtension(_displaySource) + "_" + language, InitialDirectory = _lastFolder ?? Path.GetDirectoryName(_displaySource), OverwritePrompt = true };
             if (dialog.ShowDialog(this) != true) return;
+            if (_protectedSources.Any(path => Path.GetFullPath(path).Equals(Path.GetFullPath(dialog.FileName), StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("Choose a different filename to preserve the source file.");
             if (Path.GetExtension(dialog.FileName).Equals(".vtt", StringComparison.OrdinalIgnoreCase))
                 content = Subtitles.ToVtt(_cues, Choice(ExportBox) == "translation", _end - _start, skipEmpty: true);
             _lastFolder = Path.GetDirectoryName(dialog.FileName);
@@ -296,9 +300,9 @@ public partial class SubtitleWindow : Window
             var export = ContentForExport(); if (export is null) return; var (content, language) = export.Value;
             var burn = BurnSubtitlesBox.IsChecked == true;
             var dialog = new SaveFileDialog { Title = burn ? "Save video with burned subtitles" : "Save video with selectable subtitles", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true,
-                FileName = Path.GetFileNameWithoutExtension(_source) + "_subtitled.mp4", InitialDirectory = _lastFolder ?? Path.GetDirectoryName(_source), OverwritePrompt = true };
+                FileName = Path.GetFileNameWithoutExtension(_displaySource) + "_subtitled.mp4", InitialDirectory = _lastFolder ?? Path.GetDirectoryName(_displaySource), OverwritePrompt = true };
             if (dialog.ShowDialog(this) != true) return;
-            if (Path.GetFullPath(dialog.FileName).Equals(Path.GetFullPath(_source), StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Choose a different filename to preserve the source video.");
+            if (_protectedSources.Any(path => Path.GetFullPath(path).Equals(Path.GetFullPath(dialog.FileName), StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("Choose a different filename to preserve the source video.");
             _lastFolder = Path.GetDirectoryName(dialog.FileName);
             Busy(true, burn ? "Burning subtitles into the video…" : "Saving video with a selectable subtitle track…");
             await AudioTools.ExportVideoWithSubtitlesAsync(_source, dialog.FileName, _start, _end, content, language, burn);

@@ -11,6 +11,111 @@ public static class AudioTools
 {
     public sealed record TrackTags(string? Title = null, string? Artist = null, string? Album = null);
     public sealed record VideoExportOptions(string? Title = null, long? AudioBitrate = null, long? VideoBitrate = null, bool Overwrite = true, string? SubtitleWorkingDirectory = null);
+    public sealed record MediaRange(double Start, double End);
+    public sealed record SourcePart(string Path, double Duration, bool HasVideo);
+
+    public static async Task AppendSourcesAsync(IReadOnlyList<SourcePart> sources, string output)
+    {
+        if (sources.Count < 2 || sources.Any(s => !double.IsFinite(s.Duration) || s.Duration <= 0))
+            throw new ArgumentException("At least two valid sources are required.", nameof(sources));
+        var hasVideo = sources.Any(s => s.HasVideo);
+        var width = 0; var height = 0; var fps = "30";
+        if (hasVideo)
+        {
+            var probe = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "V:0", "-show_entries", "stream=width,height,avg_frame_rate", "-of", "json", sources.First(s => s.HasVideo).Path]);
+            using var json = JsonDocument.Parse(probe);
+            var stream = json.RootElement.GetProperty("streams")[0];
+            width = stream.GetProperty("width").GetInt32(); height = stream.GetProperty("height").GetInt32();
+            width += width % 2; height += height % 2;
+            var rate = stream.GetProperty("avg_frame_rate").GetString()?.Split('/');
+            if (rate is { Length: 2 } && int.TryParse(rate[0], out var num) && int.TryParse(rate[1], out var den) && num > 0 && den > 0 && (double)num / den <= 120)
+                fps = $"{num}/{den}";
+        }
+        var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y" };
+        foreach (var source in sources) args.AddRange(["-i", source.Path]);
+        var filters = new List<string>();
+        for (var i = 0; i < sources.Count; i++)
+        {
+            var duration = sources[i].Duration.ToString("0.######", CultureInfo.InvariantCulture);
+            filters.Add($"[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration={duration},asetpts=PTS-STARTPTS[a{i}]");
+            if (hasVideo)
+            {
+                if (sources[i].HasVideo)
+                    filters.Add($"[{i}:V:0]fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS[v{i}]");
+                else filters.Add($"color=c=black:s={width}x{height}:r={fps}:d={duration},setsar=1[v{i}]");
+            }
+        }
+        var inputs = string.Concat(Enumerable.Range(0, sources.Count).Select(i => hasVideo ? $"[v{i}][a{i}]" : $"[a{i}]"));
+        filters.Add(inputs + $"concat=n={sources.Count}:v={(hasVideo ? 1 : 0)}:a=1" + (hasVideo ? "[vout][aout]" : "[aout]"));
+        args.AddRange(["-filter_complex", string.Join(';', filters), "-map", "[aout]", "-map_metadata", "-1", "-map_chapters", "-1"]);
+        if (hasVideo) args.AddRange(["-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]);
+        else args.AddRange(["-c:a", "pcm_s16le"]);
+        args.Add(output);
+        await RunTextAsync("ffmpeg", args);
+    }
+
+    public static async Task ExportMergedAsync(string input, string output, IReadOnlyList<MediaRange> ranges, bool video,
+        string bitrate, int? sampleRate, TrackTags? tags = null, bool coverArt = false, bool overwrite = true)
+    {
+        if (ranges.Count == 0 || ranges.Any(r => !double.IsFinite(r.Start) || !double.IsFinite(r.End) || r.Start < 0 || r.End <= r.Start))
+            throw new ArgumentException("At least one valid segment is required.", nameof(ranges));
+        if (Path.GetFullPath(input).Equals(Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Choose a different filename to preserve the source file.");
+        if (ranges.Count == 1)
+        {
+            var r = ranges[0];
+            if (video) await ExportVideoAsync(input, output, r.Start, r.End, new VideoExportOptions(Overwrite: overwrite));
+            else await ExportMp3Async(input, output, r.Start, r.End, bitrate, sampleRate, overwrite, tags, coverArt);
+            return;
+        }
+        var directory = Path.GetDirectoryName(Path.GetFullPath(output))!;
+        var temporary = Path.Combine(directory, $".mediascissors-{Guid.NewGuid():N}" + (video ? ".mp4" : ".mp3"));
+        string? cover = null;
+        try
+        {
+            var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", input };
+            if (coverArt && !video)
+            {
+                cover = Path.Combine(directory, $".mediascissors-cover-{Guid.NewGuid():N}.jpg");
+                await File.WriteAllBytesAsync(cover, await ReadVideoFrameAsync(input, ranges[0].Start));
+                arguments.AddRange(["-i", cover]);
+            }
+            var filters = new List<string> { $"[0:a:0]asplit={ranges.Count}" + string.Concat(Enumerable.Range(0, ranges.Count).Select(i => $"[a{i}]")) };
+            if (video) filters.Add($"[0:v:0]split={ranges.Count}" + string.Concat(Enumerable.Range(0, ranges.Count).Select(i => $"[v{i}]")));
+            for (var i = 0; i < ranges.Count; i++)
+            {
+                var start = ranges[i].Start.ToString("0.######", CultureInfo.InvariantCulture);
+                var end = ranges[i].End.ToString("0.######", CultureInfo.InvariantCulture);
+                filters.Add($"[a{i}]atrim=start={start}:end={end},asetpts=PTS-STARTPTS[at{i}]");
+                if (video) filters.Add($"[v{i}]trim=start={start}:end={end},setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2[vt{i}]");
+            }
+            var inputs = string.Concat(Enumerable.Range(0, ranges.Count).Select(i => video ? $"[vt{i}][at{i}]" : $"[at{i}]"));
+            filters.Add(inputs + $"concat=n={ranges.Count}:v={(video ? 1 : 0)}:a=1" + (video ? "[outv][outa]" : "[outa]"));
+            arguments.AddRange(["-filter_complex", string.Join(';', filters), "-map", "[outa]"]);
+            if (video) arguments.AddRange(["-map", "[outv]", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]);
+            else
+            {
+                if (cover is not null) arguments.AddRange(["-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]);
+                arguments.AddRange(["-c:a", "libmp3lame", "-b:a", bitrate, "-write_id3v1", "0"]);
+                if (sampleRate is not null) arguments.AddRange(["-ar", sampleRate.Value.ToString(CultureInfo.InvariantCulture)]);
+            }
+            arguments.AddRange(["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"]);
+            if (!video && tags is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(tags.Title)) arguments.AddRange(["-metadata", "title=" + tags.Title]);
+                if (!string.IsNullOrWhiteSpace(tags.Artist)) arguments.AddRange(["-metadata", "artist=" + tags.Artist]);
+                if (!string.IsNullOrWhiteSpace(tags.Album)) arguments.AddRange(["-metadata", "album=" + tags.Album]);
+            }
+            arguments.Add(temporary);
+            await RunTextAsync("ffmpeg", arguments);
+            File.Move(temporary, output, overwrite);
+        }
+        finally
+        {
+            foreach (var path in new[] { temporary, cover }.OfType<string>())
+                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
     public static async Task<bool> HasVideoAsync(string input)
     {
         var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=index:stream_disposition=attached_pic", "-of", "json", input]);

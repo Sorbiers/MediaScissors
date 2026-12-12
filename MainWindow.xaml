@@ -28,6 +28,7 @@
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
         <Button x:Name="SettingsButton" Content="⚙" Click="Settings_Click" ToolTip="Settings" FontSize="18" Padding="11,6" Margin="0,0,8,0" />
         <Button x:Name="LoadFileButton" Content="Load file" Click="LoadFile_Click" Background="#175D57" BorderBrush="#55D6BE" />
+        <Button x:Name="AppendFileButton" Content="Append file" Click="AppendFile_Click" Margin="8,0,0,0" IsEnabled="False" ToolTip="Append another file to the timeline. Video timelines are re-encoded to a temporary file." />
       </StackPanel>
     </Grid>
 
@@ -85,15 +86,16 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
       <Border Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="15">
         <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="10" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="18" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="8" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="10" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="10" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="18" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="8" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <Button x:Name="PlayButton" Content="▶  Play" Click="Play_Click" IsEnabled="False" />
-          <Button x:Name="PlaySelectionButton" Grid.Column="2" Content="▶  Play current" Click="PlaySelected_Click" IsEnabled="False" ToolTip="Play or stop the current frame. In Multiple mode, Enter or Space also works when a text field or button is not focused." />
-          <TextBlock Grid.Column="4" Text="MP3 quality" VerticalAlignment="Center" Foreground="{StaticResource MutedText}" />
-          <ComboBox x:Name="BitrateBox" Grid.Column="6" Width="160" SelectedIndex="5" SelectionChanged="BitrateBox_SelectionChanged">
+          <Button x:Name="PlayAllSegmentsButton" Grid.Column="2" Content="▶  Play all segments" Click="PlayAllSegments_Click" IsEnabled="False" />
+          <Button x:Name="PlaySelectionButton" Grid.Column="4" Content="▶  Play current" Click="PlaySelected_Click" IsEnabled="False" ToolTip="Play or stop the current frame. In Multiple mode, Enter or Space also works when a text field or button is not focused." />
+          <TextBlock Grid.Column="6" Text="MP3 quality" VerticalAlignment="Center" Foreground="{StaticResource MutedText}" />
+          <ComboBox x:Name="BitrateBox" Grid.Column="8" Width="160" SelectedIndex="5" SelectionChanged="BitrateBox_SelectionChanged">
             <ComboBoxItem Content="32 kbps" Tag="32k" /><ComboBoxItem Content="48 kbps" Tag="48k" /><ComboBoxItem Content="64 kbps" Tag="64k" /><ComboBoxItem Content="96 kbps" Tag="96k" /><ComboBoxItem Content="128 kbps" Tag="128k" /><ComboBoxItem Content="192 kbps" Tag="192k" /><ComboBoxItem Content="256 kbps" Tag="256k" /><ComboBoxItem Content="320 kbps" Tag="320k" />
             <ComboBoxItem x:Name="SourceBitrateOption" Content="Source bitrate unavailable" IsEnabled="False" />
           </ComboBox>
-          <ToggleButton x:Name="MultipleToggle" Grid.Column="8" Content="Multiple" Style="{StaticResource ModeToggleStyle}" Padding="15,8" Checked="MultipleToggle_Changed" Unchecked="MultipleToggle_Changed" />
+          <ToggleButton x:Name="MultipleToggle" Grid.Column="10" Content="Multiple" Style="{StaticResource ModeToggleStyle}" Padding="15,8" Checked="MultipleToggle_Changed" Unchecked="MultipleToggle_Changed" />
         </Grid>
       </Border>
 
@@ -158,8 +160,7 @@
           <Button x:Name="RestoreSelectionButton" Content="+ Add frame" Click="AddClip_Click" Margin="0,0,8,0" Visibility="Collapsed" />
           <Button x:Name="SubtitlesButton" Content="Subtitles…" Click="Subtitles_Click" Margin="0,0,8,0" IsEnabled="False" />
           <Button x:Name="EditTagsButton" Content="Edit tags" Click="EditTags_Click" Margin="0,0,8,0" IsEnabled="False" />
-          <Button x:Name="SaveSelectedButton" Content="Save selected (0)" Click="SaveSelected_Click" Margin="0,0,8,0" Background="#175D57" BorderBrush="#55D6BE" IsEnabled="False" />
-          <Button x:Name="SaveAllVideoButton" Content="Save selected (0) as video" Click="SaveAllVideo_Click" IsEnabled="False" />
+          <Button x:Name="SaveSelectedButton" Content="Save selected (0) as…" Click="SaveSelected_Click" Background="#175D57" BorderBrush="#55D6BE" IsEnabled="False" />
         </StackPanel>
       </Grid>
     </Border>
