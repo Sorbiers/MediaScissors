@@ -34,7 +34,10 @@
       <Button x:Name="BrowseModelButton" Grid.Column="2" Content="Choose GGUF…" Click="BrowseModel_Click" Margin="8,0,0,0" />
     </Grid>
     <StackPanel Grid.Row="4" Margin="0,12,0,5">
-      <TextBlock x:Name="EditorStatus" Text="Choose an offline model or refresh LM Studio models. Times are relative to the recognized range." Foreground="{StaticResource MutedText}" TextWrapping="Wrap" />
+      <DockPanel LastChildFill="True">
+        <Button x:Name="FindSkippedButton" Content="Find skipped" Click="FindSkipped_Click" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="7,3" Visibility="Collapsed" />
+        <TextBlock x:Name="EditorStatus" Text="Choose an offline model or refresh LM Studio models. Times are relative to the recognized range." Foreground="{StaticResource MutedText}" TextWrapping="Wrap" />
+      </DockPanel>
       <ProgressBar x:Name="OperationProgress" Height="7" Margin="0,8,0,0" Minimum="0" Maximum="100" Foreground="#55D6BE" Background="#283640" Visibility="Collapsed" />
       <TextBlock x:Name="ProgressLabel" Foreground="{StaticResource MutedText}" Margin="0,4,0,0" Visibility="Collapsed" />
       <Grid Margin="3,9,30,0"><Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/></Grid.ColumnDefinitions>
@@ -49,16 +52,19 @@
           <TextBox Text="{Binding Start, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" ToolTip="HH:MM:SS,mmm" />
           <TextBox Grid.Column="1" Text="{Binding End, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" ToolTip="HH:MM:SS,mmm" />
           <TextBox Grid.Column="2" Text="{Binding Original, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" Height="55" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
-          <TextBox Grid.Column="3" Text="{Binding Translation, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" Height="55" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+          <TextBox Grid.Column="3" Text="{Binding Translation, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,5,0" Height="55" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" ToolTip="{Binding TranslationError}">
+            <TextBox.Style><Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}"><Style.Triggers><DataTrigger Binding="{Binding HasTranslationError}" Value="True"><Setter Property="BorderBrush" Value="#F48383" /><Setter Property="BorderThickness" Value="2" /></DataTrigger></Style.Triggers></Style></TextBox.Style>
+          </TextBox>
           <Button Grid.Column="4" Content="Remove" Tag="{Binding}" Click="Remove_Click" Padding="7,5" />
         </Grid>
       </DataTemplate></ListBox.ItemTemplate>
     </ListBox>
     <DockPanel Grid.Row="6" Margin="0,14,0,0" LastChildFill="False">
       <Button x:Name="AddButton" Content="+ Add line" Click="Add_Click" DockPanel.Dock="Left" />
+      <CheckBox x:Name="BurnSubtitlesBox" Content="Burn subtitles into video" DockPanel.Dock="Left" Margin="14,0,0,0" ToolTip="Draw subtitles on the video; they cannot be turned off." />
       <Button Content="Close" IsCancel="True" DockPanel.Dock="Right" Margin="8,0,0,0" />
       <Button x:Name="SaveVideoButton" Content="Save MP4 with subtitles…" Click="SaveVideo_Click" DockPanel.Dock="Right" Margin="8,0,0,0" />
-      <Button x:Name="SaveSrtButton" Content="Save SRT…" Click="SaveSrt_Click" DockPanel.Dock="Right" Margin="8,0,0,0" Background="#175D57" BorderBrush="#55D6BE" />
+      <Button x:Name="SaveSrtButton" Content="Save SRT / VTT…" Click="SaveSrt_Click" DockPanel.Dock="Right" Margin="8,0,0,0" Background="#175D57" BorderBrush="#55D6BE" />
       <ComboBox x:Name="ExportBox" Width="125" DockPanel.Dock="Right" SelectedIndex="0"><ComboBoxItem Content="Original" Tag="original"/><ComboBoxItem Content="Translation" Tag="translation"/></ComboBox>
     </DockPanel>
   </Grid>

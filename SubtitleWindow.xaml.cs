@@ -30,6 +30,7 @@ public partial class SubtitleWindow : Window
     private double? _progressFraction;
     private string _progressText = "";
     private bool _checkingServer;
+    private int _lastSkippedIndex = -1;
     private sealed class UiProgress<T>(Dispatcher dispatcher, Action<T> update) : IProgress<T>
     {
         public void Report(T value) { if (dispatcher.CheckAccess()) update(value); else dispatcher.Invoke(() => update(value)); }
@@ -62,7 +63,7 @@ public partial class SubtitleWindow : Window
         _busy = busy; EditorStatus.Text = message;
         RecognizeButton.IsEnabled = RefreshModelsButton.IsEnabled = TranslateButton.IsEnabled = AddButton.IsEnabled =
             SaveSrtButton.IsEnabled = ScopeBox.IsEnabled = SourceBox.IsEnabled = TargetBox.IsEnabled = ModelBox.IsEnabled = ExportBox.IsEnabled = PreferGpuBox.IsEnabled =
-            TranslationModeBox.IsEnabled = BrowseModelButton.IsEnabled = CheckServerButton.IsEnabled = !busy;
+            TranslationModeBox.IsEnabled = BrowseModelButton.IsEnabled = CheckServerButton.IsEnabled = BurnSubtitlesBox.IsEnabled = FindSkippedButton.IsEnabled = !busy;
         CueList.IsHitTestVisible = !busy;
         SaveVideoButton.IsEnabled = !busy && _hasVideo;
         if (busy)
@@ -110,6 +111,7 @@ public partial class SubtitleWindow : Window
                 Start = Subtitles.FormatTime(Math.Clamp(segment.Start, 0, end - start)),
                 End = Subtitles.FormatTime(Math.Clamp(segment.End, 0, end - start)), Original = segment.Text }).ToArray();
             _cues.Clear(); foreach (var cue in next) _cues.Add(cue);
+            FindSkippedButton.Visibility = Visibility.Collapsed; _lastSkippedIndex = -1;
             _start = start; _end = end; _detectedLanguage = result.Language; _translatedLanguage = null; _generated = true;
             Busy(false, $"Recognized {_cues.Count} lines ({result.Language}) on {result.Device?.ToUpperInvariant() ?? "CPU"}. Edit times and text before saving. {result.Notice}");
         }
@@ -174,9 +176,11 @@ public partial class SubtitleWindow : Window
             var progress = new UiProgress<LocalSubtitleTranslator.TranslationProgress>(Dispatcher, update =>
             {
                 if (!_busy || _translationCancellation != active) return;
-                if (!started) { foreach (var cue in _cues) cue.Translation = ""; _translatedLanguage = target; started = true; }
-                for (var i = 0; i < update.Translations.Length; i++) _cues[update.Start + i].Translation = update.Translations[i];
-                SetProgress((double)update.Completed / update.Total, $"Translated {update.Completed} / {update.Total} lines");
+                if (!started) { foreach (var cue in _cues) { cue.Translation = ""; cue.TranslationError = null; } FindSkippedButton.Visibility = Visibility.Collapsed; _lastSkippedIndex = -1; _translatedLanguage = target; started = true; }
+                for (var i = 0; i < update.Translations.Length; i++) { var cue = _cues[update.Start + i]; cue.Translation = update.Translations[i]; cue.TranslationError = update.Warning; }
+                var failed = _cues.Count(cue => cue.HasTranslationError);
+                if (failed > 0) FindSkippedButton.Visibility = Visibility.Visible;
+                SetProgress((double)update.Completed / update.Total, $"Processed {update.Completed} / {update.Total} lines" + (failed > 0 ? $" · {failed} skipped" : ""));
             });
             if (mode != "offline" && model is not null)
             {
@@ -202,7 +206,8 @@ public partial class SubtitleWindow : Window
             }
             for (var i = 0; i < _cues.Count; i++) _cues[i].Translation = translated[i];
             _translatedLanguage = target;
-            Busy(false, $"Translated to {target}. {deviceNotice} Review the translation before saving.");
+            var skipped = _cues.Count(cue => cue.HasTranslationError);
+            Busy(false, skipped > 0 ? $"Translated to {target}; {skipped} lines were skipped. Edit the highlighted lines or omit them when saving." : $"Translated to {target}. {deviceNotice} Review the translation before saving.");
         }
         catch (OperationCanceledException) when (_translationCancellation?.IsCancellationRequested == true) { Busy(false, "Translation cancelled. Completed lines were kept."); }
         catch (Exception ex) { Busy(false, "Translation stopped. Completed lines were kept."); Error(ex); }
@@ -214,6 +219,20 @@ public partial class SubtitleWindow : Window
         CancelTranslationButton.IsEnabled = false;
         _translationCancellation?.Cancel();
         EditorStatus.Text = "Cancelling translation…";
+    }
+
+    private void FindSkipped_Click(object sender, RoutedEventArgs e)
+    {
+        for (var step = 1; step <= _cues.Count; step++)
+        {
+            var index = (_lastSkippedIndex + step) % _cues.Count;
+            if (!_cues[index].HasTranslationError) continue;
+            _lastSkippedIndex = index; CueList.SelectedItem = _cues[index]; CueList.ScrollIntoView(_cues[index]);
+            EditorStatus.Text = $"Subtitle {index + 1} was skipped. Edit its translation; click Find skipped again for the next one.";
+            return;
+        }
+        FindSkippedButton.Visibility = Visibility.Collapsed; _lastSkippedIndex = -1;
+        EditorStatus.Text = "No skipped translations remain.";
     }
 
     private void BrowseModel_Click(object sender, RoutedEventArgs e)
@@ -238,23 +257,28 @@ public partial class SubtitleWindow : Window
     }
     private void Remove_Click(object sender, RoutedEventArgs e) { if ((sender as Button)?.Tag is SubtitleCue cue) _cues.Remove(cue); }
 
-    private (string Content, string Language) ContentForExport()
+    private (string Content, string Language)? ContentForExport()
     {
         if (!_generated) throw new InvalidOperationException("Recognize speech or add subtitle lines first.");
         var translated = Choice(ExportBox) == "translation";
         if (translated && _translatedLanguage is not null && _translatedLanguage != Choice(TargetBox))
             throw new InvalidOperationException("The selected target language differs from the last translation. Select the matching language or translate again.");
-        return (Subtitles.ToSrt(_cues, translated, _end - _start), translated ? _translatedLanguage ?? Choice(TargetBox) : _detectedLanguage ?? "und");
+        var missing = _cues.Select((cue, index) => (Text: translated ? cue.Translation : cue.Original, Index: index + 1)).Where(item => string.IsNullOrWhiteSpace(item.Text)).Select(item => item.Index).ToArray();
+        if (missing.Length == _cues.Count && missing.Length > 0) throw new InvalidOperationException("There are no non-empty subtitles to save.");
+        if (missing.Length > 0 && MessageBox.Show(this, $"{missing.Length} subtitle lines are empty (for example: {string.Join(", ", missing.Take(8))}).\n\nSkip empty lines and continue saving?\nChoose No to return and edit them.", "Incomplete subtitles", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return null;
+        return (Subtitles.ToSrt(_cues, translated, _end - _start, skipEmpty: missing.Length > 0), translated ? _translatedLanguage ?? Choice(TargetBox) : _detectedLanguage ?? "und");
     }
 
     private async void SaveSrt_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            var (content, language) = ContentForExport();
-            var dialog = new SaveFileDialog { Title = "Save subtitles", Filter = "SubRip subtitles (*.srt)|*.srt", DefaultExt = ".srt", AddExtension = true,
-                FileName = Path.GetFileNameWithoutExtension(_source) + "." + language + ".srt", InitialDirectory = _lastFolder ?? Path.GetDirectoryName(_source), OverwritePrompt = true };
+            var export = ContentForExport(); if (export is null) return; var (content, language) = export.Value;
+            var dialog = new SaveFileDialog { Title = "Save subtitles", Filter = "SubRip subtitles (*.srt)|*.srt|WebVTT subtitles (*.vtt)|*.vtt", DefaultExt = ".srt", AddExtension = true,
+                FileName = Path.GetFileNameWithoutExtension(_source) + "_" + language, InitialDirectory = _lastFolder ?? Path.GetDirectoryName(_source), OverwritePrompt = true };
             if (dialog.ShowDialog(this) != true) return;
+            if (Path.GetExtension(dialog.FileName).Equals(".vtt", StringComparison.OrdinalIgnoreCase))
+                content = Subtitles.ToVtt(_cues, Choice(ExportBox) == "translation", _end - _start, skipEmpty: true);
             _lastFolder = Path.GetDirectoryName(dialog.FileName);
             Busy(true, "Saving subtitles…");
             var temporary = Path.Combine(_lastFolder!, ".mediascissors-" + Guid.NewGuid().ToString("N") + ".srt");
@@ -269,14 +293,15 @@ public partial class SubtitleWindow : Window
     {
         try
         {
-            var (content, language) = ContentForExport();
-            var dialog = new SaveFileDialog { Title = "Save video with selectable subtitles", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true,
+            var export = ContentForExport(); if (export is null) return; var (content, language) = export.Value;
+            var burn = BurnSubtitlesBox.IsChecked == true;
+            var dialog = new SaveFileDialog { Title = burn ? "Save video with burned subtitles" : "Save video with selectable subtitles", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true,
                 FileName = Path.GetFileNameWithoutExtension(_source) + "_subtitled.mp4", InitialDirectory = _lastFolder ?? Path.GetDirectoryName(_source), OverwritePrompt = true };
             if (dialog.ShowDialog(this) != true) return;
             if (Path.GetFullPath(dialog.FileName).Equals(Path.GetFullPath(_source), StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Choose a different filename to preserve the source video.");
             _lastFolder = Path.GetDirectoryName(dialog.FileName);
-            Busy(true, "Saving video with a selectable subtitle track…");
-            await AudioTools.ExportVideoWithSubtitlesAsync(_source, dialog.FileName, _start, _end, content, language);
+            Busy(true, burn ? "Burning subtitles into the video…" : "Saving video with a selectable subtitle track…");
+            await AudioTools.ExportVideoWithSubtitlesAsync(_source, dialog.FileName, _start, _end, content, language, burn);
             Busy(false, "Saved " + Path.GetFileName(dialog.FileName));
         }
         catch (Exception ex) { Busy(false, "Could not save the video."); Error(ex); }

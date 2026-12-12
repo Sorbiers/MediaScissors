@@ -74,7 +74,7 @@ internal static class SubtitleSmokeTests
     {
         var input = Directory.EnumerateFiles(Path.GetFullPath("build"), "Shall we.mp3", SearchOption.AllDirectories).First();
         var duration = await AudioTools.GetDurationAsync(input);
-        var response = await VoiceRecognition.RecognizeAsync(input, "en", [new VoiceRecognition.Range(0, duration)], packageDirectory: Path.GetFullPath(@"bin\Release\net8.0-windows"), device: "auto");
+        var response = await VoiceRecognition.RecognizeAsync(input, "auto", [new VoiceRecognition.Range(0, duration)], packageDirectory: AppContext.BaseDirectory, device: "auto");
         var segments = response.Results.Single().Segments;
         if (segments is not { Length: > 0 } || segments.Any(s => s.Start < 0 || s.End <= s.Start || string.IsNullOrWhiteSpace(s.Text)))
             throw new Exception("Speech recognition did not return timed segments.");
@@ -97,11 +97,21 @@ internal static class SubtitleSmokeTests
 
     public static async Task RunVideoAsync()
     {
-        var input = Path.GetFullPath(@"build\about-preview\sample.mp4");
+        var input = Path.GetFullPath(Environment.GetEnvironmentVariable("MEDIASCISSORS_TEST_VIDEO") ?? @"build\about-preview\sample.mp4");
         var output = Path.Combine(Path.GetTempPath(), $"mediascissors-subs-{Guid.NewGuid():N}.mp4");
+        var burned = Path.Combine(Path.GetTempPath(), $"mediascissors-'кино-{Guid.NewGuid():N}.mp4");
+        var vttPath = Path.Combine(Path.GetTempPath(), $"mediascissors-{Guid.NewGuid():N}.vtt");
         try
         {
             var srt = Subtitles.ToSrt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир!" }], false, 2);
+            var vtt = Subtitles.ToVtt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир!" }], false, 2);
+            await File.WriteAllTextAsync(vttPath, vtt, new UTF8Encoding(false));
+            using var vttExtract = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
+                ArgumentList = { "-v", "error", "-i", vttPath, "-f", "srt", "-" } })!;
+            var decodedVtt = await vttExtract.StandardOutput.ReadToEndAsync(); await vttExtract.WaitForExitAsync();
+            if (vttExtract.ExitCode != 0 || !decodedVtt.Contains("Привет, мир!") || !decodedVtt.Contains("00:00:00,200 --> 00:00:01,200"))
+                throw new Exception("WebVTT text or timing did not round trip: " + decodedVtt);
             await AudioTools.ExportVideoWithSubtitlesAsync(input, output, 1, 3, srt, "ru");
             using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffprobe.exe")) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -114,9 +124,20 @@ internal static class SubtitleSmokeTests
             var decoded = await extract.StandardOutput.ReadToEndAsync(); await extract.WaitForExitAsync();
             if (extract.ExitCode != 0 || !decoded.Contains("Привет, мир!") || !decoded.Contains("00:00:00,200 --> 00:00:01,200"))
                 throw new Exception("Exported subtitle text or timing did not round trip: " + decoded);
+            await AudioTools.ExportVideoWithSubtitlesAsync(input, burned, 1, 3, srt, "ru", burnIn: true);
+            using var burnProbe = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffprobe.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                ArgumentList = { "-v", "error", "-select_streams", "s", "-show_entries", "stream=codec_name", "-of", "json", burned } })!;
+            var burnJson = await burnProbe.StandardOutput.ReadToEndAsync(); await burnProbe.WaitForExitAsync();
+            using var burnStreams = JsonDocument.Parse(burnJson);
+            if (burnProbe.ExitCode != 0 || burnStreams.RootElement.GetProperty("streams").GetArrayLength() != 0) throw new Exception("Burned output unexpectedly has a subtitle track.");
+            var unburnedFrame = await AudioTools.ReadVideoFramePngAsync(output, .7);
+            var burnedFrame = await AudioTools.ReadVideoFramePngAsync(burned, .7);
+            if (unburnedFrame.SequenceEqual(burnedFrame)) throw new Exception("Burned subtitle did not change the video image.");
             Console.WriteLine("MP4 subtitle stream, Russian language, text, and segment-relative timing passed.");
+            Console.WriteLine("Burned subtitles changed the image and did not create a selectable track; Unicode output path passed.");
         }
-        finally { if (File.Exists(output)) File.Delete(output); }
+        finally { if (File.Exists(output)) File.Delete(output); if (File.Exists(burned)) File.Delete(burned); if (File.Exists(vttPath)) File.Delete(vttPath); }
     }
     public static void Run()
     {
@@ -126,9 +147,21 @@ internal static class SubtitleSmokeTests
         if (!original.Contains("1\r\n00:00:01,234 --> 00:00:03,500\r\nПривет, мир!\r\n\r\n2\r\n") || !original.Contains("Merci !"))
             throw new Exception("Original subtitles or timing were serialized incorrectly.");
         if (!Subtitles.ToSrt(cues, true, 8).Contains("Hello, world!")) throw new Exception("Translated subtitles were not serialized.");
+        var vtt = Subtitles.ToVtt(cues, false, 8);
+        if (!vtt.StartsWith("WEBVTT\r\n\r\n1\r\n00:00:01.234 --> 00:00:03.500\r\nПривет, мир!\r\n\r\n2\r\n") || !vtt.Contains("Merci !"))
+            throw new Exception("WebVTT header, timing, or text were serialized incorrectly.");
         var invalid = new SubtitleCue { Start = "00:00:03,000", End = "00:00:02,000", Original = "bad" };
         try { Subtitles.ToSrt([invalid], false, 8); throw new Exception("Invalid timing was accepted."); } catch (InvalidOperationException) { }
         try { Subtitles.ToSrt([new SubtitleCue { End = "00:00:01,000", Original = "Hi" }], true, 8); throw new Exception("Empty translation was accepted."); } catch (InvalidOperationException) { }
+        var emptyCue = new SubtitleCue { Start = "00:00:00,000", End = "00:00:01,000", Original = "Not translated" };
+        emptyCue.TranslationError = "Failed";
+        if (!emptyCue.HasTranslationError) throw new Exception("A failed subtitle was not marked.");
+        var partialSrt = Subtitles.ToSrt([emptyCue, cues[0]], true, 8, skipEmpty: true);
+        if (partialSrt.Contains("00:00:00,000") || !partialSrt.Contains("Hello, world!")) throw new Exception("Skipping empty subtitles failed.");
+        var partialVtt = Subtitles.ToVtt([emptyCue, cues[0]], true, 8, skipEmpty: true);
+        if (!partialVtt.StartsWith("WEBVTT\r\n\r\n1\r\n00:00:01.234") || !partialVtt.Contains("Hello, world!")) throw new Exception("Skipping empty WebVTT subtitles failed.");
+        emptyCue.Translation = "Ручной перевод";
+        if (emptyCue.HasTranslationError) throw new Exception("Editing a skipped line did not clear its warning.");
         var window = new SubtitleWindow("test.mp4", 8, 1, 6, true, true, "fr", "cpu", null);
         if (window.FindName("CueList") is null || window.FindName("SaveVideoButton") is null) throw new Exception("Subtitle editor could not be created.");
         if (((CheckBox)window.FindName("PreferGpuBox")).IsChecked != true) throw new Exception("GPU preference should be enabled by default.");
@@ -152,6 +185,12 @@ internal static class SubtitleSmokeTests
             var translated = await new LocalSubtitleTranslator(fallbackClient).TranslateAsync("test-model", "en", "ru", ["a", "b", "c"], progress: new ImmediateProgress<LocalSubtitleTranslator.TranslationProgress>(reports.Add));
             if (!translated.SequenceEqual(new[] { "a-translated", "b-translated", "c-translated" }) || reports.Count != 3 || reports[^1].Completed != 3)
                 throw new Exception("Incomplete batches were not retried and progressively reported.");
+            var failures = new List<LocalSubtitleTranslator.TranslationProgress>();
+            var withFailure = await new LocalSubtitleTranslator(fallbackClient).TranslateAsync("test-model", "en", "ru", ["a", "bad", "c"], progress: new ImmediateProgress<LocalSubtitleTranslator.TranslationProgress>(failures.Add));
+            if (!withFailure.SequenceEqual(new[] { "a-translated", "", "c-translated" }) || failures.Count != 3 || failures[1].Warning is null || failures[^1].Completed != 3)
+                throw new Exception("A failed line stopped translation or was not reported.");
+            var malformed = await new LocalSubtitleTranslator(fallbackClient).TranslateAsync("test-model", "en", "ru", ["badjson", "c"]);
+            if (!malformed.SequenceEqual(new[] { "", "c-translated" })) throw new Exception("A malformed response stopped later translations.");
             using var cancel = new CancellationTokenSource();
             var partial = new List<LocalSubtitleTranslator.TranslationProgress>();
             try
@@ -173,7 +212,8 @@ internal static class SubtitleSmokeTests
             using var input = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             var prompt = input.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!;
             var batch = JsonSerializer.Deserialize<string[]>(prompt[(prompt.IndexOf("Input: ", StringComparison.Ordinal) + 7)..])!;
-            var items = batch.Length > 1 ? new[] { "incomplete" } : new[] { batch[0] + "-translated" };
+            if (batch.Length == 1 && batch[0] == "badjson") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            var items = batch.Length > 1 ? new[] { "incomplete" } : batch[0] == "bad" ? Array.Empty<string>() : new[] { batch[0] + "-translated" };
             var payload = JsonSerializer.Serialize(new { translations = items });
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = payload } } } }), Encoding.UTF8, "application/json") };
         }

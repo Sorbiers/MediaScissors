@@ -50,7 +50,11 @@ function Copy-FullRecognitionRuntime([string] $destination) {
     Get-ChildItem -LiteralPath (Join-Path $pythonBase 'Lib') -Force |
         Where-Object { $_.Name -notin @('site-packages', '__pycache__') } |
         Copy-Item -Destination $runtimeLib -Recurse
-    Copy-Item -LiteralPath $sitePackages -Destination (Join-Path $runtimeLib 'site-packages') -Recurse
+    $runtimeSitePackages = Join-Path $runtimeLib 'site-packages'
+    New-Item -ItemType Directory -Path $runtimeSitePackages -Force | Out-Null
+    # Recognition uses FFmpeg-decoded PCM arrays; PyAV's separate FFmpeg DLLs are not needed.
+    Get-ChildItem -LiteralPath $sitePackages -Force | Where-Object { $_.Name -notmatch '^(av|av\.libs|av-[0-9].*\.dist-info)$' } |
+        Copy-Item -Destination $runtimeSitePackages -Recurse
 
     if ($env:MEDIASCISSORS_MODEL) { $modelSource = $env:MEDIASCISSORS_MODEL }
     elseif ($env:AUDIOCUTTER_MODEL) { $modelSource = $env:AUDIOCUTTER_MODEL }
@@ -77,7 +81,7 @@ function Copy-FullRecognitionRuntime([string] $destination) {
     $env:HF_HUB_OFFLINE = '1'
     Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
     Write-Host 'Checking the bundled model and recognition runtime offline...'
-    & (Join-Path $runtime 'python.exe') -c 'import sys; from faster_whisper import WhisperModel; WhisperModel(sys.argv[1], device=sys.argv[2], compute_type=sys.argv[3], local_files_only=True)' $modelDestination cpu int8
+    & (Join-Path $runtime 'python.exe') -c 'import importlib.util,sys,types; assert importlib.util.find_spec("av") is None, "PyAV should not be included"; sys.modules["av"]=types.ModuleType("av"); from faster_whisper import WhisperModel; WhisperModel(sys.argv[1], device=sys.argv[2], compute_type=sys.argv[3], local_files_only=True)' $modelDestination cpu int8
     if ($LASTEXITCODE -ne 0) { throw 'Bundled speech recognition verification failed; DIST was not changed.' }
     Write-Host 'Speech model loaded successfully.'
 }

@@ -10,7 +10,7 @@ namespace AudioCutter;
 public static class AudioTools
 {
     public sealed record TrackTags(string? Title = null, string? Artist = null, string? Album = null);
-    public sealed record VideoExportOptions(string? Title = null, long? AudioBitrate = null, long? VideoBitrate = null, bool Overwrite = true);
+    public sealed record VideoExportOptions(string? Title = null, long? AudioBitrate = null, long? VideoBitrate = null, bool Overwrite = true, string? SubtitleWorkingDirectory = null);
     public static async Task<bool> HasVideoAsync(string input)
     {
         var output = await RunTextAsync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=index:stream_disposition=attached_pic", "-of", "json", input]);
@@ -79,22 +79,39 @@ public static class AudioTools
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, $".audio-cutter-{Guid.NewGuid():N}.mp4");
         try
         {
-            var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.######", CultureInfo.InvariantCulture), "-i", input, "-t", (end - start).ToString("0.######", CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", "medium" };
+            var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", start.ToString("0.######", CultureInfo.InvariantCulture), "-i", Path.GetFullPath(input), "-t", (end - start).ToString("0.######", CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", "medium" };
             if (options?.VideoBitrate is > 0) arguments.AddRange(["-b:v", options.VideoBitrate.Value.ToString(CultureInfo.InvariantCulture)]);
             else arguments.AddRange(["-crf", "18"]);
-            arguments.AddRange(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", options?.AudioBitrate is > 0 ? options.AudioBitrate.Value.ToString(CultureInfo.InvariantCulture) : "192k"]);
+            var filter = "pad=ceil(iw/2)*2:ceil(ih/2)*2" + (options?.SubtitleWorkingDirectory is null ? "" : ",subtitles=subtitles.srt");
+            arguments.AddRange(["-vf", filter, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", options?.AudioBitrate is > 0 ? options.AudioBitrate.Value.ToString(CultureInfo.InvariantCulture) : "192k"]);
             if (!string.IsNullOrWhiteSpace(options?.Title)) arguments.AddRange(["-metadata", "title=" + options.Title]);
             arguments.AddRange(["-movflags", "+faststart", temporary]);
-            await RunTextAsync("ffmpeg", arguments);
+            await RunTextAsync("ffmpeg", arguments, options?.SubtitleWorkingDirectory);
             File.Move(temporary, output, overwrite: options?.Overwrite ?? true);
         }
         finally { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
 
-    public static async Task ExportVideoWithSubtitlesAsync(string input, string output, double start, double end, string subtitles, string language)
+    public static async Task ExportVideoWithSubtitlesAsync(string input, string output, double start, double end, string subtitles, string language, bool burnIn = false)
     {
         if (Path.GetFullPath(input).Equals(Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Choose a different file to preserve the source video.");
+        if (burnIn)
+        {
+            var work = Path.Combine(Path.GetTempPath(), "mediascissors-subtitles-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            var subtitleFile = Path.Combine(work, "subtitles.srt");
+            try
+            {
+                await File.WriteAllTextAsync(subtitleFile, subtitles, new System.Text.UTF8Encoding(false));
+                await ExportVideoAsync(input, output, start, end, new VideoExportOptions(SubtitleWorkingDirectory: work));
+            }
+            finally
+            {
+                try { File.Delete(subtitleFile); Directory.Delete(work); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            return;
+        }
         var folder = Path.GetDirectoryName(Path.GetFullPath(output))!;
         var prefix = Path.Combine(folder, ".mediascissors-" + Guid.NewGuid().ToString("N"));
         var video = prefix + "-video.mp4";
@@ -336,9 +353,9 @@ public static class AudioTools
             : Math.Clamp(Math.Sqrt(choice.A * choice.B), .2, 1);
     }
 
-    private static async Task<string> RunTextAsync(string tool, IEnumerable<string> arguments)
+    private static async Task<string> RunTextAsync(string tool, IEnumerable<string> arguments, string? workingDirectory = null)
     {
-        var process = Start(tool, arguments, redirectOutput: true);
+        using var process = Start(tool, arguments, redirectOutput: true, workingDirectory);
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await Task.WhenAll(output, error);
@@ -361,10 +378,11 @@ public static class AudioTools
         return stream.ToArray();
     }
 
-    private static Process Start(string tool, IEnumerable<string> arguments, bool redirectOutput)
+    private static Process Start(string tool, IEnumerable<string> arguments, bool redirectOutput, string? workingDirectory = null)
     {
         var path = ResolveTool(tool) ?? throw new InvalidOperationException($"{tool}.exe was not found. Install FFmpeg or put it next to the app.");
         var info = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = redirectOutput };
+        if (workingDirectory is not null) info.WorkingDirectory = workingDirectory;
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         return Process.Start(info) ?? throw new InvalidOperationException($"Could not start {tool}.exe.");
     }

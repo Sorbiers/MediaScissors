@@ -15,7 +15,10 @@ public sealed class SubtitleCue : INotifyPropertyChanged
     public string End { get; set; } = "00:00:00,000";
     public string Original { get; set; } = "";
     private string _translation = "";
-    public string Translation { get => _translation; set { if (_translation == value) return; _translation = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Translation))); } }
+    private string? _translationError;
+    public string Translation { get => _translation; set { if (_translation == value) return; _translation = value; if (!string.IsNullOrWhiteSpace(value)) TranslationError = null; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Translation))); } }
+    public string? TranslationError { get => _translationError; set { if (_translationError == value) return; _translationError = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TranslationError))); PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasTranslationError))); } }
+    public bool HasTranslationError => !string.IsNullOrWhiteSpace(TranslationError);
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
@@ -40,30 +43,40 @@ public static partial class Subtitles
             int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) * 1000L + int.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture);
     }
 
-    public static string ToSrt(IEnumerable<SubtitleCue> cues, bool translated, double duration)
+    public static string ToSrt(IEnumerable<SubtitleCue> cues, bool translated, double duration, bool skipEmpty = false)
+        => Serialize(cues, translated, duration, skipEmpty, webVtt: false);
+
+    public static string ToVtt(IEnumerable<SubtitleCue> cues, bool translated, double duration, bool skipEmpty = false)
+        => Serialize(cues, translated, duration, skipEmpty, webVtt: true);
+
+    private static string Serialize(IEnumerable<SubtitleCue> cues, bool translated, double duration, bool skipEmpty, bool webVtt)
     {
         var lines = new List<string>();
         long previousStart = -1;
         foreach (var cue in cues)
         {
+            var text = (translated ? cue.Translation : cue.Original).Trim().Replace("\r\n", "\n").Replace('\r', '\n');
+            if (string.IsNullOrWhiteSpace(text) && skipEmpty) continue;
             var start = ParseTime(cue.Start);
             var end = ParseTime(cue.End);
             if (end <= start || start < previousStart || end > Math.Ceiling(duration * 1000) + 1)
                 throw new InvalidOperationException("Subtitle times must be ordered, have a positive duration, and stay within the selected range.");
-            var text = (translated ? cue.Translation : cue.Original).Trim().Replace("\r\n", "\n").Replace('\r', '\n');
             if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(translated ? "A translated subtitle is empty. Translate or fill in every row before exporting." : "A subtitle is empty.");
             if (text.Contains("\n\n", StringComparison.Ordinal)) throw new InvalidOperationException("Subtitle text cannot contain empty lines.");
-            lines.Add($"{lines.Count + 1}\r\n{FormatTime(start / 1000d)} --> {FormatTime(end / 1000d)}\r\n{text.Replace("\n", "\r\n")}\r\n");
+            var startTime = FormatTime(start / 1000d);
+            var endTime = FormatTime(end / 1000d);
+            if (webVtt) { startTime = startTime.Replace(',', '.'); endTime = endTime.Replace(',', '.'); }
+            lines.Add($"{lines.Count + 1}\r\n{startTime} --> {endTime}\r\n{text.Replace("\n", "\r\n")}\r\n");
             previousStart = start;
         }
         if (lines.Count == 0) throw new InvalidOperationException("There are no subtitles to export.");
-        return string.Join("\r\n", lines);
+        return (webVtt ? "WEBVTT\r\n\r\n" : "") + string.Join("\r\n", lines);
     }
 }
 
 public sealed class LocalSubtitleTranslator
 {
-    public sealed record TranslationProgress(int Start, string[] Translations, int Completed, int Total);
+    public sealed record TranslationProgress(int Start, string[] Translations, int Completed, int Total, string? Warning = null);
     private sealed class TranslationFormatException(string message, Exception? inner = null) : Exception(message, inner);
     private static readonly HttpClient DefaultClient = new() { BaseAddress = new Uri("http://127.0.0.1:1234/v1/"), Timeout = TimeSpan.FromMinutes(15) };
     private readonly HttpClient _client;
@@ -131,17 +144,17 @@ public sealed class LocalSubtitleTranslator
                 messages = new[] { new { role = "system", content = "You are a precise subtitle translator. Reply only with valid JSON." }, new { role = "user", content = prompt } } }, cancellation);
             var body = await response.Content.ReadAsStringAsync(cancellation);
             if (!response.IsSuccessStatusCode) throw new HttpRequestException($"Translation server returned {(int)response.StatusCode}: {body}", null, response.StatusCode);
-            using var json = JsonDocument.Parse(body);
-            var content = json.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
             string[] items;
             try
             {
+                using var json = JsonDocument.Parse(body);
+                var content = json.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
                 var first = content.IndexOf('{'); var last = content.LastIndexOf('}');
                 if (first < 0 || last < first) throw new TranslationFormatException("The model did not return JSON.");
                 using var translated = JsonDocument.Parse(content[first..(last + 1)]);
                 items = translated.RootElement.GetProperty("translations").EnumerateArray().Select(v => v.GetString() ?? "").ToArray();
             }
-            catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException)
             { throw new TranslationFormatException("The model returned invalid translation data.", ex); }
             if (items.Length != batch.Length || items.Any(string.IsNullOrWhiteSpace))
                 throw new TranslationFormatException("The model returned an incomplete translation.");
@@ -153,7 +166,12 @@ public sealed class LocalSubtitleTranslator
             {
                 if (count > 1) { await TranslatePart(offset, count / 2); await TranslatePart(offset + count / 2, count - count / 2); }
                 else if (!retry) await TranslatePart(offset, 1, true);
-                else throw new InvalidOperationException($"Could not translate subtitle {offset + 1}: {ex.Message} Earlier translations were kept.", ex);
+                else
+                {
+                    all[offset] = "";
+                    completed++;
+                    progress?.Report(new TranslationProgress(offset, [""], completed, texts.Count, ex.Message));
+                }
             }
         }
         for (var offset = 0; offset < texts.Count; offset += 2) await TranslatePart(offset, Math.Min(2, texts.Count - offset));
