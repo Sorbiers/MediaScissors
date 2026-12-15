@@ -56,6 +56,36 @@ public static class BatchExport
         return saved;
     }
 
+    private sealed class ItemProgress(IProgress<double>? progress, int index, int total) : IProgress<double>
+    {
+        public void Report(double value) => progress?.Report((index + Math.Clamp(value, 0, 1)) / total);
+    }
+
+    public static async Task<IReadOnlyList<string>> SaveProcessedAsync(string input, string folder, IReadOnlyList<Item> items,
+        bool video, string bitrate, int? sampleRate, AudioTools.ExportTiming timing, CancellationToken cancellation,
+        IProgress<double>? progress = null, Action<int, int, string>? current = null)
+    {
+        var saved = new List<string>();
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < items.Count; i++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var item = items[i];
+            var name = ReserveName(folder, video ? Path.ChangeExtension(item.FileName, ".mp4") : item.FileName, reserved);
+            var target = Path.Combine(folder, name);
+            current?.Invoke(i + 1, items.Count, name);
+            try
+            {
+                await AudioTools.ExportMergedAsync(input, target, [new AudioTools.MediaRange(item.Start, item.End)], video,
+                    bitrate, sampleRate, item.Tags, item.CoverArt, overwrite: false, cancellation, new ItemProgress(progress, i, items.Count), timing);
+                saved.Add(target);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+            catch (Exception exception) { throw new BatchExportException(saved.Count, target, exception); }
+        }
+        return saved;
+    }
+
     private static string ReserveName(string folder, string requested, HashSet<string> reserved)
     {
         var stem = Path.GetFileNameWithoutExtension(requested);

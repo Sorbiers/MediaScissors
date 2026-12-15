@@ -53,6 +53,18 @@ internal static class SubtitleSmokeTests
         Console.WriteLine($"Translated {translated.Length} lines in {updates.Count} updates; saved {subtitlePath} and {videoPath}.");
         for (var i = 0; i < excerpts.Length; i++) Console.WriteLine($"{excerpts[i].Text} => {translated[i]}");
     }
+    public static async Task RunOfflineLanguagesAsync()
+    {
+        var model = Environment.GetEnvironmentVariable("MEDIASCISSORS_TEST_GGUF") ?? throw new Exception("Set MEDIASCISSORS_TEST_GGUF.");
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        await using var translator = await DirectSubtitleTranslator.StartAsync(model, true, limit.Token);
+        foreach (var (source, target, text) in new[] { ("en", "es", "Good morning, how are you?"), ("uk", "en", "Доброго ранку, як справи?") })
+        {
+            var output = await translator.TranslateAsync(source, target, [text], limit.Token);
+            if (output.Length != 1 || string.IsNullOrWhiteSpace(output[0])) throw new Exception($"Offline translation failed for {source}-{target}.");
+            Console.WriteLine($"{source} -> {target}: {output[0]}");
+        }
+    }
     public static async Task RunOfflineAsync()
     {
         var model = Environment.GetEnvironmentVariable("MEDIASCISSORS_TEST_GGUF") ?? @"F:\LMStudio\kronoxxvx\Qwen3.5-4B-Uncensored-HauhauCS-Aggressive\Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf";
@@ -97,12 +109,21 @@ internal static class SubtitleSmokeTests
 
     public static async Task RunVideoAsync()
     {
-        var input = Path.GetFullPath(Environment.GetEnvironmentVariable("MEDIASCISSORS_TEST_VIDEO") ?? @"build\about-preview\sample.mp4");
+        var configuredInput = Environment.GetEnvironmentVariable("MEDIASCISSORS_TEST_VIDEO");
+        var input = string.IsNullOrWhiteSpace(configuredInput) ? Path.Combine(Path.GetTempPath(), $"mediascissors-subtitle-test-{Guid.NewGuid():N}.mp4") : Path.GetFullPath(configuredInput);
         var output = Path.Combine(Path.GetTempPath(), $"mediascissors-subs-{Guid.NewGuid():N}.mp4");
         var burned = Path.Combine(Path.GetTempPath(), $"mediascissors-'кино-{Guid.NewGuid():N}.mp4");
         var vttPath = Path.Combine(Path.GetTempPath(), $"mediascissors-{Guid.NewGuid():N}.vtt");
         try
         {
+            if (string.IsNullOrWhiteSpace(configuredInput))
+            {
+                using var generate = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe")) {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
+                    ArgumentList = { "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=25:d=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-c:a", "aac", "-shortest", input } })!;
+                var error = await generate.StandardError.ReadToEndAsync(); await generate.WaitForExitAsync();
+                if (generate.ExitCode != 0) throw new Exception("Could not create the subtitle test video: " + error);
+            }
             var srt = Subtitles.ToSrt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир!" }], false, 2);
             var vtt = Subtitles.ToVtt([new SubtitleCue { Start = "00:00:00,200", End = "00:00:01,200", Original = "Привет, мир! A & B <C> --> D" }], false, 2);
             await File.WriteAllTextAsync(vttPath, vtt, new UTF8Encoding(false));
@@ -137,7 +158,7 @@ internal static class SubtitleSmokeTests
             Console.WriteLine("MP4 subtitle stream, Russian language, text, and segment-relative timing passed.");
             Console.WriteLine("Burned subtitles changed the image and did not create a selectable track; Unicode output path passed.");
         }
-        finally { if (File.Exists(output)) File.Delete(output); if (File.Exists(burned)) File.Delete(burned); if (File.Exists(vttPath)) File.Delete(vttPath); }
+        finally { if (File.Exists(output)) File.Delete(output); if (File.Exists(burned)) File.Delete(burned); if (File.Exists(vttPath)) File.Delete(vttPath); if (string.IsNullOrWhiteSpace(configuredInput) && File.Exists(input)) File.Delete(input); }
     }
     public static void Run()
     {
@@ -167,6 +188,15 @@ internal static class SubtitleSmokeTests
         if (emptyCue.HasTranslationError) throw new Exception("Editing a skipped line did not clear its warning.");
         var window = new SubtitleWindow("test.mp4", 8, 1, 6, true, true, "fr", "cpu", null);
         if (window.FindName("CueList") is null || window.FindName("SaveVideoButton") is null) throw new Exception("Subtitle editor could not be created.");
+        var sourceBox = (ComboBox)window.FindName("SourceBox");
+        var targetBox = (ComboBox)window.FindName("TargetBox");
+        var codes = LanguageCatalog.All.Select(item => item.Code).ToHashSet();
+        if (!sourceBox.Items.Cast<ComboBoxItem>().Select(item => (string)item.Tag).ToHashSet().SetEquals(codes.Append("auto")) ||
+            !targetBox.Items.Cast<ComboBoxItem>().Select(item => (string)item.Tag).ToHashSet().SetEquals(codes) ||
+            (string)((ComboBoxItem)sourceBox.SelectedItem).Tag != "fr" || (string)((ComboBoxItem)targetBox.SelectedItem).Tag != "en")
+            throw new Exception("Subtitle language choices or defaults are incorrect.");
+        if (LanguageCatalog.ToIso639ThreeLetter("uk") != "ukr" || LanguageCatalog.ToIso639ThreeLetter("es") != "spa" || LanguageCatalog.ToIso639ThreeLetter("bad") != "und")
+            throw new Exception("Subtitle language metadata mapping is incorrect.");
         if (((CheckBox)window.FindName("PreferGpuBox")).IsChecked != true) throw new Exception("GPU preference should be enabled by default.");
         if (((FrameworkElement)window.FindName("LmStudioPanel")).Visibility != Visibility.Collapsed) throw new Exception("Unavailable LM Studio controls were shown.");
         var busy = typeof(SubtitleWindow).GetMethod("Busy", BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -183,6 +213,10 @@ internal static class SubtitleSmokeTests
             foreach (var source in new[] { "en", "fr", "ru" }) foreach (var target in new[] { "en", "fr", "ru" })
                 if (source != target && !(await translator.TranslateAsync("test-model", source, target, ["Hello", "Привет"])).SequenceEqual(new[] { "one", "two" }))
                     throw new Exception($"Translation failed for {source}-{target}.");
+            foreach (var (code, _) in LanguageCatalog.All.Where(item => item.Code != "en"))
+                if (!(await translator.TranslateAsync("test-model", code, "en", ["Hello", "Привет"])).SequenceEqual(new[] { "one", "two" }) ||
+                    !(await translator.TranslateAsync("test-model", "en", code, ["Hello", "Привет"])).SequenceEqual(new[] { "one", "two" }))
+                    throw new Exception($"Translation rejected {code}.");
             using var fallbackClient = new HttpClient(new IncompleteTranslationHandler()) { BaseAddress = new Uri("http://localhost/v1/") };
             var reports = new List<LocalSubtitleTranslator.TranslationProgress>();
             var translated = await new LocalSubtitleTranslator(fallbackClient).TranslateAsync("test-model", "en", "ru", ["a", "b", "c"], progress: new ImmediateProgress<LocalSubtitleTranslator.TranslationProgress>(reports.Add));
@@ -204,7 +238,7 @@ internal static class SubtitleSmokeTests
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { if (partial.Count != 1 || partial[0].Completed != 1) throw new Exception("Completed translation was not reported before cancellation."); }
         }).GetAwaiter().GetResult();
-        Console.WriteLine("Subtitle editor, SRT timing, multilingual text, validation, and all six translation directions passed.");
+        Console.WriteLine("Subtitle editor, language choices and metadata, SRT timing, and translation language validation passed.");
     }
 
     private sealed class ImmediateProgress<T>(Action<T> callback) : IProgress<T> { public void Report(T value) => callback(value); }

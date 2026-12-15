@@ -21,6 +21,7 @@ internal static class Program
         Console.WriteLine("Checking playback...");
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;
         var type = typeof(MainWindow);
+        type.GetProperty("ConfirmationHandler", flags)!.SetValue(window, (Func<string, string, bool>)((_, _) => true));
         type.GetField("_startupHandled", flags)!.SetValue(window, true);
         var player = (MediaPlayer)type.GetField("_player", flags)!.GetValue(window)!;
         player.Volume = 0;
@@ -46,6 +47,9 @@ internal static class Program
             if (!ReferenceEquals(before, windows.Single()) || before.Start != .2 || before.End != .8) throw new Exception("Appending changed existing segments.");
             if ((double)type.GetField("_duration", flags)!.GetValue(window)! < 3.5) throw new Exception("Appending did not extend the timeline.");
             var temporary = (string)type.GetField("_temporarySource", flags)!.GetValue(window)!;
+            type.GetProperty("ConfirmationHandler", flags)!.SetValue(window, (Func<string, string, bool>)((_, _) => false));
+            WaitFor((Task)type.GetMethod("LoadSourceAsync", flags)!.Invoke(window, [args[0]])!);
+            if (!ReferenceEquals(before, windows.Single()) || !Equals(type.GetField("_sourceFile", flags)!.GetValue(window), temporary)) throw new Exception("Rejecting file replacement did not preserve the timeline.");
             type.GetMethod("OnClosing", flags, [typeof(object), typeof(System.ComponentModel.CancelEventArgs)])!.Invoke(window, [window, new System.ComponentModel.CancelEventArgs()]);
             if (File.Exists(temporary)) throw new Exception("Temporary timeline was not cleaned up.");
             Console.WriteLine("Append preserved segments and cleaned up the temporary timeline.");
@@ -116,6 +120,10 @@ internal static class Program
 
         var multiple = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("MultipleToggle");
         multiple.IsChecked = true;
+        type.GetProperty("ConfirmationHandler", flags)!.SetValue(window, (Func<string, string, bool>)((_, _) => false));
+        multiple.IsChecked = false;
+        if (multiple.IsChecked != true || clips.Count != 3) throw new Exception("Rejecting the warning did not preserve the segments.");
+        type.GetProperty("ConfirmationHandler", flags)!.SetValue(window, (Func<string, string, bool>)((_, _) => true));
         type.GetField("_hasVideo", flags)!.SetValue(window, true);
         var audioSave = (Button)window.FindName("SaveSelectedButton");
         var allSegments = (Button)window.FindName("PlayAllSegmentsButton");
@@ -153,7 +161,26 @@ internal static class Program
 
         var audioOptions = new SaveSelectionWindow(false);
         if (((RadioButton)audioOptions.FindName("VideoOption")).IsEnabled || audioOptions.Merge || audioOptions.Video) throw new Exception("Audio-only save options are incorrect.");
+        if (((RadioButton)audioOptions.FindName("TimeLapseOption")).IsEnabled) throw new Exception("Audio-only time-lapse should be disabled.");
         audioOptions.Close();
+        var videoOptions = new SaveSelectionWindow(true, [2.0]);
+        var timeLapse = (RadioButton)videoOptions.FindName("TimeLapseOption");
+        ((RadioButton)videoOptions.FindName("VideoOption")).IsChecked = true;
+        if (!timeLapse.IsEnabled) throw new Exception("Time-lapse should be available for video.");
+        timeLapse.IsChecked = true;
+        var intervalBox = (TextBox)videoOptions.FindName("IntervalBox"); var fpsBox = (TextBox)videoOptions.FindName("FpsBox");
+        intervalBox.Text = "0";
+        var tryTiming = typeof(SaveSelectionWindow).GetMethod("TryTiming", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var argsForTiming = new object?[] { null };
+        if ((bool)tryTiming.Invoke(videoOptions, argsForTiming)!) throw new Exception("Invalid time-lapse interval was accepted.");
+        intervalBox.Text = "0.5"; fpsBox.Text = "10";
+        if (!(bool)tryTiming.Invoke(videoOptions, argsForTiming)! || argsForTiming[0] is not AudioTools.ExportTiming { FrameIntervalSeconds: .5, FramesPerSecond: 10 })
+            throw new Exception("Time-lapse settings were not read correctly.");
+        ((RadioButton)videoOptions.FindName("SpeedOption")).IsChecked = true;
+        ((Slider)videoOptions.FindName("SpeedSlider")).Value = 2;
+        if (!(bool)tryTiming.Invoke(videoOptions, argsForTiming)! || argsForTiming[0] is not AudioTools.ExportTiming { Speed: 2, IsTimeLapse: false })
+            throw new Exception("Speed settings were not read correctly.");
+        videoOptions.Close();
 
         var folder = Path.Combine(Environment.CurrentDirectory, "build", "selection-test-" + Guid.NewGuid().ToString("N"));
         Console.WriteLine("Checking selected exports...");
@@ -183,10 +210,44 @@ internal static class Program
                     throw new Exception("Batch export did not preserve selected frames and original numbering: " + string.Join(", ", names));
             }
 
+            var processedFolder = Path.Combine(folder, "processed"); Directory.CreateDirectory(processedFolder);
+            type.GetField("_settings", flags)!.SetValue(window, new AppSettings { SaveMode = "Folder", SaveFolder = processedFolder, UseMask = true, FilenameMask = "###_%name%" });
+            window.ShowInTaskbar = false; window.ShowActivated = false; window.Opacity = 0; window.Show();
+            void SaveWithTiming(bool video, bool lapse)
+            {
+                var chooser = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+                chooser.Tick += (_, _) =>
+                {
+                    var dialog = Application.Current.Windows.OfType<SaveSelectionWindow>().FirstOrDefault(w => w.IsVisible);
+                    if (dialog is null) return;
+                    chooser.Stop();
+                    if (video) ((RadioButton)dialog.FindName("VideoOption")).IsChecked = true;
+                    if (lapse)
+                    {
+                        ((RadioButton)dialog.FindName("TimeLapseOption")).IsChecked = true;
+                        ((TextBox)dialog.FindName("IntervalBox")).Text = "0.2"; ((TextBox)dialog.FindName("FpsBox")).Text = "10";
+                    }
+                    else { ((RadioButton)dialog.FindName("SpeedOption")).IsChecked = true; ((Slider)dialog.FindName("SpeedSlider")).Value = 2; }
+                    typeof(SaveSelectionWindow).GetMethod("Continue_Click", flags)!.Invoke(dialog, [dialog, new RoutedEventArgs()]);
+                };
+                chooser.Start();
+                type.GetMethod("SaveSelected_Click", flags)!.Invoke(window, [audioSave, new RoutedEventArgs()]);
+                chooser.Stop(); WaitForExport();
+            }
+            SaveWithTiming(false, false);
+            var fastOutput = Path.Combine(processedFolder, "003_first.mp3");
+            if (!File.Exists(fastOutput) || Math.Abs(Task.Run(() => AudioTools.GetDurationAsync(fastOutput)).GetAwaiter().GetResult() - .2) > .15)
+                throw new Exception("Save dialog did not apply speed to selected audio.");
+            SaveWithTiming(true, true);
+            var lapseOutput = Path.Combine(processedFolder, "003_first.mp4");
+            if (!File.Exists(lapseOutput) || Task.Run(() => AudioTools.GetAudioBitrateAsync(lapseOutput)).GetAwaiter().GetResult() is not null)
+                throw new Exception("Save dialog did not create silent time-lapse video.");
+            type.GetField("_settings", flags)!.SetValue(window, new AppSettings { SaveMode = "Folder", SaveFolder = folder, UseMask = true, FilenameMask = "###_%name%" });
+
             lastBatch.IncludeInPlayback = false;
             multiple.IsChecked = false;
             update.Invoke(window, null);
-            if (audioSave.Content.ToString() != "Save selected (1) as…" || !audioSave.IsEnabled)
+            if (audioSave.Content.ToString() != "Save current segment as…" || !audioSave.IsEnabled)
                 throw new Exception("Single mode did not select the current frame for export.");
             type.GetMethod("SaveAllVideo_Click", flags)!.Invoke(window, [audioSave, new RoutedEventArgs()]);
             WaitForExport();

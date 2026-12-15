@@ -287,7 +287,7 @@ public sealed class WaveformView : FrameworkElement
         var video = new MenuItem { Header = "Save as video…", IsEnabled = CanSaveVideo };
         var indexPicture = new MenuItem { Header = "Save index picture…", IsEnabled = CanSaveVideo };
         var allFrames = new MenuItem { Header = "Save all frames…", IsEnabled = CanSaveVideo };
-        var remove = new MenuItem { Header = "Remove frame" };
+        var remove = new MenuItem { Header = "Remove segment" };
         play.Click += (_, _) => ClipPlayRequested?.Invoke(clip);
         save.Click += (_, _) => ClipSaveRequested?.Invoke(clip);
         video.Click += (_, _) => ClipVideoSaveRequested?.Invoke(clip);

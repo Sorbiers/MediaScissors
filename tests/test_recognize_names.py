@@ -1,9 +1,12 @@
 import unittest
 
-from recognize_voice import filename_text
+from recognize_voice import filename_text, audio_chunks
 
 
 class RecognizedNameTests(unittest.TestCase):
+    def test_long_audio_is_chunked_with_overlap(self):
+        self.assertEqual(list(audio_chunks(620)), [(0, 301, 0, 300), (299, 302, 300, 600), (599, 21, 600, 620)])
+        self.assertEqual(list(audio_chunks(10)), [(0, 10, 0, 10)])
     def test_transliteration_remains_default(self):
         self.assertEqual(filename_text("Привет, мир! Ёж."), "privet_mir_yozh")
         self.assertEqual(filename_text("Ça va? L'été!"), "ca_va_l_ete")

@@ -131,9 +131,9 @@ public sealed class LocalSubtitleTranslator
 
     public async Task<string[]> TranslateAsync(string model, string source, string target, IReadOnlyList<string> texts, CancellationToken cancellation = default, IProgress<TranslationProgress>? progress = null)
     {
-        var languages = new Dictionary<string, string> { ["en"] = "English", ["fr"] = "French", ["ru"] = "Russian" };
+        var languages = LanguageCatalog.All.ToDictionary(item => item.Code, item => item.Name, StringComparer.Ordinal);
         if (!languages.TryGetValue(source, out var from) || !languages.TryGetValue(target, out var to) || source == target)
-            throw new InvalidOperationException("Choose different English, French or Russian source and target languages.");
+            throw new InvalidOperationException("Choose different supported source and target languages.");
         var all = new string[texts.Count];
         var completed = 0;
         async Task TranslatePart(int offset, int count, bool retry = false)

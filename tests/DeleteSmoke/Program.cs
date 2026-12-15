@@ -18,6 +18,7 @@ internal static class Program
         var window = new MainWindow();
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;
         var type = typeof(MainWindow);
+        type.GetProperty("ConfirmationHandler", flags)!.SetValue(window, (Func<string, string, bool>)((_, _) => true));
         type.GetField("_sourceFile", flags)!.SetValue(window, @"D:\test.mp3");
         type.GetField("_duration", flags)!.SetValue(window, 10d);
         var first = new CutClip("first", 0, 1, Brushes.Red);

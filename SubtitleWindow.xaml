@@ -6,9 +6,9 @@
     <TextBlock FontSize="20" FontWeight="SemiBold" Text="Subtitles" />
     <WrapPanel Grid.Row="1" Margin="0,14,0,0" VerticalAlignment="Center">
       <TextBlock Text="Range" VerticalAlignment="Center" Margin="0,0,6,0" />
-      <ComboBox x:Name="ScopeBox" Width="145" Margin="0,0,14,0" SelectedIndex="0" SelectionChanged="Scope_Changed"><ComboBoxItem Content="Entire file" Tag="all"/><ComboBoxItem x:Name="CurrentScope" Content="Current frame" Tag="current"/></ComboBox>
+      <ComboBox x:Name="ScopeBox" Width="145" Margin="0,0,14,0" SelectedIndex="0" SelectionChanged="Scope_Changed"><ComboBoxItem Content="Entire file" Tag="all"/><ComboBoxItem x:Name="CurrentScope" Content="Current segment" Tag="current"/></ComboBox>
       <TextBlock Text="Speech language" VerticalAlignment="Center" Margin="0,0,6,0" />
-      <ComboBox x:Name="SourceBox" Width="125" Margin="0,0,8,0" SelectedIndex="0"><ComboBoxItem Content="Auto" Tag="auto"/><ComboBoxItem Content="English" Tag="en"/><ComboBoxItem Content="French" Tag="fr"/><ComboBoxItem Content="Russian" Tag="ru"/></ComboBox>
+      <ComboBox x:Name="SourceBox" Width="155" Margin="0,0,8,0" />
       <Button x:Name="RecognizeButton" Content="Recognize speech" Click="Recognize_Click" Background="#175D57" BorderBrush="#55D6BE" />
       <Button x:Name="CancelRecognitionButton" Content="Cancel recognition" Click="CancelRecognition_Click" IsEnabled="False" Margin="8,0,0,0" />
     </WrapPanel>
@@ -20,7 +20,7 @@
       </StackPanel>
       <Button x:Name="CheckServerButton" Content="Check LM Studio" Click="RefreshModels_Click" Margin="0,0,12,0" />
       <TextBlock Text="Translate to" VerticalAlignment="Center" Margin="0,0,6,0" />
-      <ComboBox x:Name="TargetBox" Width="115" Margin="0,0,8,0" SelectedIndex="0"><ComboBoxItem Content="English" Tag="en"/><ComboBoxItem Content="French" Tag="fr"/><ComboBoxItem Content="Russian" Tag="ru"/></ComboBox>
+      <ComboBox x:Name="TargetBox" Width="155" Margin="0,0,8,0" ToolTip="Translation quality and language coverage depend on the selected model." />
       <Button x:Name="TranslateButton" Content="Translate" Click="Translate_Click" />
       <CheckBox x:Name="PreferGpuBox" Content="Prefer GPU" IsChecked="True" Margin="12,0,0,0" ToolTip="Load new models with GPU offload when possible. Models already loaded in LM Studio keep their existing settings." />
       <Button x:Name="CancelTranslationButton" Content="Cancel translation" Click="CancelTranslation_Click" IsEnabled="False" Margin="12,0,0,0" />

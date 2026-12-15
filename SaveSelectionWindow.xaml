@@ -1,7 +1,10 @@
 <Window x:Class="AudioCutter.SaveSelectionWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Save selected segments" Icon="assets/app_icon.ico" Width="430" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Title="Save selected segments" Icon="assets/app_icon.ico" Width="490" SizeToContent="Height" MaxHeight="740" ResizeMode="CanMinimize" WindowStartupLocation="CenterOwner"
         Background="{StaticResource AppBackground}" Foreground="#EDF4F4" FontFamily="Segoe UI">
-  <StackPanel Margin="24">
+  <DockPanel Margin="24" LastChildFill="True">
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0"><Button Content="Cancel" IsCancel="True" Margin="0,0,8,0" /><Button Content="Continue" IsDefault="True" Click="Continue_Click" Background="#175D57" BorderBrush="#55D6BE" /></StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel>
     <TextBlock Text="Save selected segments" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,18" />
     <TextBlock Text="OUTPUT" Foreground="{StaticResource MutedText}" Margin="0,0,0,8" />
     <RadioButton x:Name="SeparateOption" GroupName="layout" Content="Separate files" IsChecked="True" Margin="0,0,0,8" Foreground="#EDF4F4" />
@@ -9,6 +12,23 @@
     <TextBlock Text="FORMAT" Foreground="{StaticResource MutedText}" Margin="0,0,0,8" />
     <RadioButton x:Name="Mp3Option" GroupName="format" Content="MP3 audio" IsChecked="True" Margin="0,0,0,8" Foreground="#EDF4F4" />
     <RadioButton x:Name="VideoOption" GroupName="format" Content="MP4 video" Margin="0,0,0,18" Foreground="#EDF4F4" />
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="Cancel" IsCancel="True" Margin="0,0,8,0" /><Button Content="Continue" IsDefault="True" Click="Continue_Click" Background="#175D57" BorderBrush="#55D6BE" /></StackPanel>
-  </StackPanel>
+    <TextBlock Text="TIMING" Foreground="{StaticResource MutedText}" Margin="0,0,0,8" />
+    <RadioButton x:Name="NormalOption" GroupName="timing" Content="Original speed" IsChecked="True" Margin="0,0,0,8" Foreground="#EDF4F4" />
+    <RadioButton x:Name="SpeedOption" GroupName="timing" Content="Change speed (preserve voice pitch)" Margin="0,0,0,4" Foreground="#EDF4F4" />
+    <Grid Margin="20,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="65"/></Grid.ColumnDefinitions>
+      <Slider x:Name="SpeedSlider" Minimum="0.25" Maximum="4" Value="1" TickFrequency="0.25" IsSnapToTickEnabled="True" VerticalAlignment="Center" ToolTip="0.25× to 4×" />
+      <TextBlock x:Name="SpeedLabel" Grid.Column="1" Text="1×" HorizontalAlignment="Right" VerticalAlignment="Center" />
+    </Grid>
+    <RadioButton x:Name="TimeLapseOption" GroupName="timing" Content="Time-lapse video (no audio)" Margin="0,0,0,6" Foreground="#EDF4F4" />
+    <WrapPanel Margin="20,0,0,10" VerticalAlignment="Center">
+      <TextBlock Text="Frame every" VerticalAlignment="Center" Margin="0,0,6,0" />
+      <TextBox x:Name="IntervalBox" Text="1" Width="65" ToolTip="Seconds between source frames: 0.01–3600" />
+      <TextBlock Text="sec" VerticalAlignment="Center" Margin="6,0,14,0" />
+      <TextBlock Text="Output FPS" VerticalAlignment="Center" Margin="0,0,6,0" />
+      <TextBox x:Name="FpsBox" Text="30" Width="55" ToolTip="Frames per second: 1–120" />
+    </WrapPanel>
+    <TextBlock x:Name="DurationEstimate" Foreground="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,14" />
+    </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
 </Window>

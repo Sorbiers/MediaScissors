@@ -1,0 +1,7 @@
+# Third-party distribution review
+
+MediaScissors itself is MIT-licensed. The bundled FFmpeg executables are a separate static GPLv3 build with many third-party components; see `FFMPEG-README.txt` for the exact FFmpeg revision, build-script revision, configuration, release, and checksum, and `FFMPEG-LICENSE.txt` for its license. Python packages, Whisper, llama.cpp, and NVIDIA libraries have their own licenses.
+
+Before distributing a release, obtain and provide the **complete corresponding source** for the exact FFmpeg binaries, including the statically linked third-party libraries, patches and build scripts as required by their licenses. The FFmpeg source and build-script links alone have not been verified to include every corresponding dependency source. Review NVIDIA redistribution terms and the license notices of the pinned Python distributions and speech model. Do not assume that this notice by itself establishes compliance. See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
+
+Security review before release: check the bundled FFmpeg build and dependencies against current advisories. [CVE-2026-137076](https://security-tracker.debian.org/tracker/CVE-2026-137076) describes decoder-buffer reuse through FFmpeg 9.1; its applicability to this desktop application, which starts separate FFmpeg processes, has not been established. Update or mitigate when a suitable verified upstream fix is available.

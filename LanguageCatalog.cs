@@ -21,4 +21,16 @@ public static class LanguageCatalog
         ("tk", "Turkmen"), ("tl", "Tagalog"), ("tr", "Turkish"), ("tt", "Tatar"), ("uk", "Ukrainian"), ("ur", "Urdu"), ("uz", "Uzbek"),
         ("vi", "Vietnamese"), ("yi", "Yiddish"), ("yo", "Yoruba"), ("zh", "Chinese"),
     ];
+
+    public static string ToIso639ThreeLetter(string code)
+    {
+        if (!All.Any(item => item.Code == code)) return "und";
+        try
+        {
+            // Whisper uses the older ISO 639-1 code for Javanese.
+            var iso = System.Globalization.CultureInfo.GetCultureInfo(code == "jw" ? "jv" : code).ThreeLetterISOLanguageName;
+            return iso.Length == 3 ? iso : "und";
+        }
+        catch (System.Globalization.CultureNotFoundException) { return "und"; }
+    }
 }

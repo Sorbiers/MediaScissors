@@ -12,9 +12,14 @@ public static class AudioTools
     public sealed record TrackTags(string? Title = null, string? Artist = null, string? Album = null);
     public sealed record VideoExportOptions(string? Title = null, long? AudioBitrate = null, long? VideoBitrate = null, bool Overwrite = true, string? SubtitleWorkingDirectory = null);
     public sealed record MediaRange(double Start, double End);
+    public sealed record ExportTiming(double Speed = 1, double? FrameIntervalSeconds = null, int FramesPerSecond = 30)
+    {
+        public bool IsTimeLapse => FrameIntervalSeconds is not null;
+        public bool IsDefault => !IsTimeLapse && Math.Abs(Speed - 1) < 0.000001;
+    }
     public sealed record SourcePart(string Path, double Duration, bool HasVideo);
 
-    public static async Task AppendSourcesAsync(IReadOnlyList<SourcePart> sources, string output)
+    public static async Task AppendSourcesAsync(IReadOnlyList<SourcePart> sources, string output, CancellationToken cancellation = default, IProgress<double>? progress = null)
     {
         if (sources.Count < 2 || sources.Any(s => !double.IsFinite(s.Duration) || s.Duration <= 0))
             throw new ArgumentException("At least two valid sources are required.", nameof(sources));
@@ -50,24 +55,22 @@ public static class AudioTools
         args.AddRange(["-filter_complex", string.Join(';', filters), "-map", "[aout]", "-map_metadata", "-1", "-map_chapters", "-1"]);
         if (hasVideo) args.AddRange(["-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]);
         else args.AddRange(["-c:a", "pcm_s16le"]);
-        args.Add(output);
-        await RunTextAsync("ffmpeg", args);
+        args.AddRange(["-progress", "pipe:1", "-nostats", output]);
+        await RunProgressAsync(args, sources.Sum(s => s.Duration), cancellation, progress);
     }
 
     public static async Task ExportMergedAsync(string input, string output, IReadOnlyList<MediaRange> ranges, bool video,
-        string bitrate, int? sampleRate, TrackTags? tags = null, bool coverArt = false, bool overwrite = true)
+        string bitrate, int? sampleRate, TrackTags? tags = null, bool coverArt = false, bool overwrite = true,
+        CancellationToken cancellation = default, IProgress<double>? progress = null, ExportTiming? timing = null)
     {
+        timing ??= new ExportTiming();
+        if (!double.IsFinite(timing.Speed) || timing.Speed < .25 || timing.Speed > 4 ||
+            (timing.IsTimeLapse && (!video || Math.Abs(timing.Speed - 1) > .000001 || !double.IsFinite(timing.FrameIntervalSeconds!.Value) || timing.FrameIntervalSeconds < .01 || timing.FrameIntervalSeconds > 3600 || timing.FramesPerSecond is < 1 or > 120)))
+            throw new ArgumentException("Use a speed from 0.25 to 4, or a video frame interval from 0.01 to 3600 seconds and 1 to 120 FPS.", nameof(timing));
         if (ranges.Count == 0 || ranges.Any(r => !double.IsFinite(r.Start) || !double.IsFinite(r.End) || r.Start < 0 || r.End <= r.Start))
             throw new ArgumentException("At least one valid segment is required.", nameof(ranges));
         if (Path.GetFullPath(input).Equals(Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Choose a different filename to preserve the source file.");
-        if (ranges.Count == 1)
-        {
-            var r = ranges[0];
-            if (video) await ExportVideoAsync(input, output, r.Start, r.End, new VideoExportOptions(Overwrite: overwrite));
-            else await ExportMp3Async(input, output, r.Start, r.End, bitrate, sampleRate, overwrite, tags, coverArt);
-            return;
-        }
         var directory = Path.GetDirectoryName(Path.GetFullPath(output))!;
         var temporary = Path.Combine(directory, $".mediascissors-{Guid.NewGuid():N}" + (video ? ".mp4" : ".mp3"));
         string? cover = null;
@@ -76,23 +79,49 @@ public static class AudioTools
             var arguments = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", input };
             if (coverArt && !video)
             {
-                cover = Path.Combine(directory, $".mediascissors-cover-{Guid.NewGuid():N}.jpg");
-                await File.WriteAllBytesAsync(cover, await ReadVideoFrameAsync(input, ranges[0].Start));
+                cover = Path.Combine(directory, $".mediascissors-cover-{Guid.NewGuid():N}.png");
+                cancellation.ThrowIfCancellationRequested();
+                await File.WriteAllBytesAsync(cover, await ReadVideoFramePngAsync(input, ranges[0].Start, cancellation), cancellation);
                 arguments.AddRange(["-i", cover]);
             }
-            var filters = new List<string> { $"[0:a:0]asplit={ranges.Count}" + string.Concat(Enumerable.Range(0, ranges.Count).Select(i => $"[a{i}]")) };
-            if (video) filters.Add($"[0:v:0]split={ranges.Count}" + string.Concat(Enumerable.Range(0, ranges.Count).Select(i => $"[v{i}]")));
+            var filters = new List<string>();
+            if (!timing.IsTimeLapse) filters.Add(ranges.Count == 1 ? "[0:a:0]anull[a0]" : $"[0:a:0]asplit={ranges.Count}" + string.Concat(Enumerable.Range(0, ranges.Count).Select(i => $"[a{i}]")));
+            if (video) filters.Add(ranges.Count == 1 ? "[0:v:0]null[v0]" : $"[0:v:0]split={ranges.Count}" + string.Concat(Enumerable.Range(0, ranges.Count).Select(i => $"[v{i}]")));
             for (var i = 0; i < ranges.Count; i++)
             {
                 var start = ranges[i].Start.ToString("0.######", CultureInfo.InvariantCulture);
                 var end = ranges[i].End.ToString("0.######", CultureInfo.InvariantCulture);
-                filters.Add($"[a{i}]atrim=start={start}:end={end},asetpts=PTS-STARTPTS[at{i}]");
-                if (video) filters.Add($"[v{i}]trim=start={start}:end={end},setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2[vt{i}]");
+                if (!timing.IsTimeLapse) filters.Add($"[a{i}]atrim=start={start}:end={end},asetpts=PTS-STARTPTS[at{i}]");
+                if (video)
+                {
+                    var select = timing.IsTimeLapse ? $",select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,{timing.FrameIntervalSeconds!.Value.ToString("0.######", CultureInfo.InvariantCulture)})',setpts=PTS-STARTPTS" : "";
+                    filters.Add($"[v{i}]trim=start={start}:end={end},setpts=PTS-STARTPTS{select},pad=ceil(iw/2)*2:ceil(ih/2)*2[vt{i}]");
+                }
             }
-            var inputs = string.Concat(Enumerable.Range(0, ranges.Count).Select(i => video ? $"[vt{i}][at{i}]" : $"[at{i}]"));
-            filters.Add(inputs + $"concat=n={ranges.Count}:v={(video ? 1 : 0)}:a=1" + (video ? "[outv][outa]" : "[outa]"));
-            arguments.AddRange(["-filter_complex", string.Join(';', filters), "-map", "[outa]"]);
-            if (video) arguments.AddRange(["-map", "[outv]", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]);
+            var inputs = string.Concat(Enumerable.Range(0, ranges.Count).Select(i => timing.IsTimeLapse ? $"[vt{i}]" : video ? $"[vt{i}][at{i}]" : $"[at{i}]"));
+            filters.Add(inputs + $"concat=n={ranges.Count}:v={(video ? 1 : 0)}:a={(timing.IsTimeLapse ? 0 : 1)}" + (video ? (timing.IsTimeLapse ? "[joinedv]" : "[joinedv][joineda]") : "[joineda]"));
+            if (!timing.IsTimeLapse)
+            {
+                var tempo = new List<double>();
+                var remaining = timing.Speed;
+                while (remaining < .5) { tempo.Add(.5); remaining /= .5; }
+                while (remaining > 2) { tempo.Add(2); remaining /= 2; }
+                if (Math.Abs(remaining - 1) > .000001) tempo.Add(remaining);
+                filters.Add("[joineda]" + (tempo.Count == 0 ? "anull" : string.Join(',', tempo.Select(t => "atempo=" + t.ToString("0.######", CultureInfo.InvariantCulture)))) + "[outa]");
+            }
+            if (video)
+            {
+                var retime = timing.IsTimeLapse ? $"setpts=N/({timing.FramesPerSecond}*TB),fps={timing.FramesPerSecond}" : $"setpts=PTS/{timing.Speed.ToString("0.######", CultureInfo.InvariantCulture)}";
+                filters.Add($"[joinedv]{retime}[outv]");
+            }
+            arguments.AddRange(["-filter_complex", string.Join(';', filters)]);
+            if (!timing.IsTimeLapse) arguments.AddRange(["-map", "[outa]"]);
+            if (video)
+            {
+                arguments.AddRange(["-map", "[outv]", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"]);
+                if (timing.IsTimeLapse) arguments.Add("-an"); else arguments.AddRange(["-c:a", "aac", "-b:a", "192k"]);
+                arguments.AddRange(["-movflags", "+faststart"]);
+            }
             else
             {
                 if (cover is not null) arguments.AddRange(["-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]);
@@ -106,8 +135,10 @@ public static class AudioTools
                 if (!string.IsNullOrWhiteSpace(tags.Artist)) arguments.AddRange(["-metadata", "artist=" + tags.Artist]);
                 if (!string.IsNullOrWhiteSpace(tags.Album)) arguments.AddRange(["-metadata", "album=" + tags.Album]);
             }
-            arguments.Add(temporary);
-            await RunTextAsync("ffmpeg", arguments);
+            arguments.AddRange(["-progress", "pipe:1", "-nostats", temporary]);
+            var duration = timing.IsTimeLapse ? ranges.Sum(r => Math.Ceiling((r.End - r.Start) / timing.FrameIntervalSeconds!.Value)) / timing.FramesPerSecond : ranges.Sum(r => r.End - r.Start) / timing.Speed;
+            await RunProgressAsync(arguments, duration, cancellation, progress);
+            cancellation.ThrowIfCancellationRequested();
             File.Move(temporary, output, overwrite);
         }
         finally
@@ -226,7 +257,7 @@ public static class AudioTools
         {
             await File.WriteAllTextAsync(srt, subtitles, new System.Text.UTF8Encoding(false));
             await ExportVideoAsync(input, video, start, end);
-            var iso = language switch { "en" => "eng", "fr" => "fra", "ru" => "rus", _ => "und" };
+            var iso = LanguageCatalog.ToIso639ThreeLetter(language);
             await RunTextAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", video, "-i", srt,
                 "-map", "0:v:0", "-map", "0:a:0?", "-map", "1:0", "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
                 "-metadata:s:s:0", "language=" + iso, "-disposition:s:0", "default", "-movflags", "+faststart", result]);
@@ -327,24 +358,36 @@ public static class AudioTools
         return null;
     }
 
-    public static async Task<float[]> ReadPeaksAsync(string input, int peakCount = 2400)
+    public static async Task<float[]> ReadPeaksAsync(string input, int peakCount = 2400, CancellationToken cancellation = default)
     {
-        var bytes = await RunBinaryAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", input, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"]);
-        if (bytes.Length < 2) throw new InvalidOperationException("No audio stream was found in this file.");
-        var samples = bytes.Length / 2;
-        var peaks = new float[Math.Min(peakCount, Math.Max(1, samples))];
-        for (var i = 0; i < peaks.Length; i++)
+        cancellation.ThrowIfCancellationRequested();
+        var duration = await GetDurationAsync(input);
+        var expected = Math.Max(1L, (long)Math.Ceiling(duration * 4000));
+        var peaks = new float[(int)Math.Min(peakCount, expected)];
+        using var process = Start("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", input, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], true);
+        using var registration = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
+        var errors = process.StandardError.ReadToEndAsync();
+        var buffer = new byte[65536];
+        var leftover = 0; long samples = 0;
+        int read;
+        while ((read = await process.StandardOutput.BaseStream.ReadAsync(buffer.AsMemory(leftover), cancellation)) > 0)
         {
-            var first = (int)((long)i * samples / peaks.Length);
-            var last = Math.Max(first + 1, (int)((long)(i + 1) * samples / peaks.Length));
-            var max = 0f;
-            for (var sample = first; sample < last && sample < samples; sample++)
+            var length = read + leftover;
+            for (var offset = 0; offset + 1 < length; offset += 2)
             {
-                var value = Math.Abs((int)BitConverter.ToInt16(bytes, sample * 2)) / 32768f;
-                if (value > max) max = value;
+                var index = (int)Math.Min(peaks.Length - 1, samples * peaks.Length / expected);
+                var value = Math.Abs((int)System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(offset, 2))) / 32768f;
+                if (value > peaks[index]) peaks[index] = value;
+                samples++;
             }
-            peaks[i] = MathF.Pow(max, .48f);
+            leftover = length % 2;
+            if (leftover != 0) buffer[0] = buffer[length - 1];
         }
+        await process.WaitForExitAsync(cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (process.ExitCode != 0) throw new InvalidOperationException(CompactError(await errors));
+        if (samples == 0) throw new InvalidOperationException("No audio stream was found in this file.");
+        for (var i = 0; i < peaks.Length; i++) peaks[i] = MathF.Pow(peaks[i], .48f);
         return peaks;
     }
 
@@ -389,13 +432,7 @@ public static class AudioTools
 
     public static async Task ExportMp3Async(string input, string output, double start, double end, string bitrate, int? sampleRate = null, bool overwrite = true, TrackTags? tags = null, bool coverArt = false)
     {
-        if (overwrite)
-        {
-            await EncodeMp3Async(input, output, start, end, bitrate, sampleRate, tags, coverArt);
-            return;
-        }
-
-        if (Path.Exists(output)) throw new IOException($"The destination already exists: {output}");
+        if (!overwrite && Path.Exists(output)) throw new IOException($"The destination already exists: {output}");
         var directory = Path.GetDirectoryName(Path.GetFullPath(output))!;
         var temporary = Path.Combine(directory, $".audio-cutter-{Guid.NewGuid():N}.mp3");
         using (new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
@@ -403,7 +440,7 @@ public static class AudioTools
         try
         {
             await EncodeMp3Async(input, temporary, start, end, bitrate, sampleRate, tags, coverArt);
-            File.Move(temporary, output, overwrite: false);
+            File.Move(temporary, output, overwrite);
             ownsTemporary = false;
         }
         finally
@@ -467,6 +504,23 @@ public static class AudioTools
         await process.WaitForExitAsync();
         if (process.ExitCode != 0) throw new InvalidOperationException(CompactError(await error));
         return (await output) + "\n" + (await error);
+    }
+
+    private static async Task RunProgressAsync(IEnumerable<string> arguments, double duration, CancellationToken cancellation, IProgress<double>? progress)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        using var process = Start("ffmpeg", arguments, redirectOutput: true);
+        using var registration = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
+        var error = process.StandardError.ReadToEndAsync();
+        while (await process.StandardOutput.ReadLineAsync() is { } line)
+        {
+            if (line.StartsWith("out_time_us=", StringComparison.Ordinal) && long.TryParse(line.AsSpan(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var micros) && duration > 0)
+                progress?.Report(Math.Clamp(micros / 1_000_000d / duration, 0, 1));
+        }
+        await process.WaitForExitAsync();
+        cancellation.ThrowIfCancellationRequested();
+        if (process.ExitCode != 0) throw new InvalidOperationException(CompactError(await error));
+        progress?.Report(1);
     }
 
     private static async Task<byte[]> RunBinaryAsync(string tool, IEnumerable<string> arguments, CancellationToken cancellation = default)

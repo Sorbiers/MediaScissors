@@ -4,6 +4,7 @@ build/
 DIST/
 tools/*.exe
 tools/llama/
+tools/cuda/
 __pycache__/
 *.py[cod]
 tests/**/*.mp3

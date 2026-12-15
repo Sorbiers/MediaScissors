@@ -38,6 +38,10 @@ public partial class MainWindow : Window
     private double? _stopAt;
     private bool _isPlaying;
     private bool _isBusy;
+    private CancellationTokenSource? _workCancellation;
+    private bool _closeAfterCancellation;
+    private bool _restoringMultipleToggle;
+    internal Func<string, string, bool>? ConfirmationHandler { get; set; }
     private bool _startupHandled;
     private AppSettings _settings = SettingsStore.Load();
     private string? _lastOpenFolder;
@@ -123,11 +127,28 @@ public partial class MainWindow : Window
             var videoTask = AudioTools.HasVideoAsync(path);
             await Task.WhenAll(durationTask, videoTask);
             var parts = _sourceParts.Append(new AudioTools.SourcePart(path, durationTask.Result, videoTask.Result)).ToArray();
+            var hasVideo = parts.Any(p => p.HasVideo);
+            var seconds = parts.Sum(p => p.Duration);
+            var minimumBytes = seconds * (hasVideo ? 32000 : 192000) + 64 * 1024 * 1024;
+            long? available = null;
+            try { available = new DriveInfo(Path.GetPathRoot(Path.GetTempPath())!).AvailableFreeSpace; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+            if (available is not null && available < minimumBytes) throw new IOException("There is not enough free space on the temporary drive to append these files.");
+            var space = available is null ? "Free temporary disk space could not be checked." : $"Free temporary disk space: {available.Value / 1073741824d:0.0} GB.";
+            var details = hasVideo
+                ? "Video and audio will be re-encoded into a temporary file. Exporting may encode them again and reduce quality. Audio-only sections will show black video. The required space varies."
+                : $"Audio will be decoded to a temporary 48 kHz stereo WAV file (approximately {seconds * 192000 / 1073741824d:0.00} GB).";
+            if (!Confirm("Append to timeline", $"{details}\n\n{space}\nThe original files will not be changed. Continue?")) return;
             temporary = Path.Combine(Path.GetTempPath(), $"mediascissors-timeline-{Guid.NewGuid():N}" + (parts.Any(p => p.HasVideo) ? ".mp4" : ".wav"));
-            await AudioTools.AppendSourcesAsync(parts, temporary);
+            var (token, progress) = BeginWork();
+            await AudioTools.AppendSourcesAsync(parts, temporary, token, progress);
+            token.ThrowIfCancellationRequested();
             var newDurationTask = AudioTools.GetDurationAsync(temporary);
-            var peaksTask = AudioTools.ReadPeaksAsync(temporary);
+            StatusLabel.Text = "Drawing the combined waveform…";
+            WorkProgress.IsIndeterminate = true;
+            var peaksTask = AudioTools.ReadPeaksAsync(temporary, cancellation: token);
             await Task.WhenAll(newDurationTask, peaksTask);
+            token.ThrowIfCancellationRequested();
             var oldTemporary = _temporarySource;
             _player.Close();
             _sourceFile = _temporarySource = temporary; temporary = null;
@@ -145,8 +166,9 @@ public partial class MainWindow : Window
             DeleteTemporarySource(oldTemporary);
             StatusLabel.Text = _hasVideo ? "File appended. The temporary combined timeline uses re-encoded video and audio." : "File appended to the timeline.";
         }
+        catch (OperationCanceledException) { StatusLabel.Text = "Append canceled. The current timeline was kept."; }
         catch (Exception exception) { ShowError("Could not append the file. The current timeline was kept.\n\n" + exception.Message); }
-        finally { DeleteTemporarySource(temporary); SetBusy(false); }
+        finally { DeleteTemporarySource(temporary); EndWork(); SetBusy(false); CloseAfterWork(); }
     }
 
     private static void DeleteTemporarySource(string? path)
@@ -203,6 +225,7 @@ public partial class MainWindow : Window
             return;
         }
         if (!AudioTools.IsFfmpegAvailable(out var message)) { ShowError(message); return; }
+        if (_sourceFile is not null && _clips.Count > 0 && !Confirm("Replace current file?", "Loading a new file will discard the current segments and their edits. Continue?")) return;
 
         try
         {
@@ -251,7 +274,7 @@ public partial class MainWindow : Window
             SelectClip(clip);
             MultipleToggle.IsChecked = false;
             RefreshWaveform();
-            StatusLabel.Text = "Ready. Drag the highlighted window on the waveform to choose the fragment.";
+            StatusLabel.Text = "Ready. Drag the highlighted segment on the waveform to adjust it.";
         }
         catch (Exception exception)
         {
@@ -290,7 +313,7 @@ public partial class MainWindow : Window
         UpdateBatchControls();
         _playbackTimer.Start();
         Waveform.SetPlaybackPosition(start);
-        StatusLabel.Text = stopAt is null ? "Playing…" : "Playing selected fragment…";
+        StatusLabel.Text = stopAt is null ? "Playing…" : "Playing current segment…";
         if (_hasVideo && VideoExpander.IsExpanded) _ = UpdateVideoFramesAsync(start, stopAt ?? _duration);
     }
 
@@ -308,7 +331,7 @@ public partial class MainWindow : Window
         if (_isBusy || _sourceFile is null) return;
         if (_playQueue is not null && !_playingAllSegments) { StopPlayback(); return; }
         var selected = _clips.Where(clip => clip.IncludeInPlayback).OrderBy(clip => clip.Start).ToArray();
-        if (selected.Length == 0) { StatusLabel.Text = "Select at least one frame to play."; return; }
+        if (selected.Length == 0) { StatusLabel.Text = "Select at least one segment to play."; return; }
         _playingAllSegments = false;
         _playQueue = new Queue<CutClip>(selected);
         AdvanceOrStopPlayback();
@@ -500,7 +523,14 @@ public partial class MainWindow : Window
 
     private void MultipleToggle_Changed(object sender, RoutedEventArgs e)
     {
+        if (_restoringMultipleToggle) return;
         var multiple = MultipleToggle.IsChecked == true;
+        if (!multiple && _clips.Count > 1 && !Confirm("Turn off multiple segments?", $"This will remove {_clips.Count - 1} segments and their edits. The first segment will be kept. Continue?"))
+        {
+            _restoringMultipleToggle = true;
+            try { MultipleToggle.IsChecked = true; } finally { _restoringMultipleToggle = false; }
+            return;
+        }
         MultiplePanel.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
         if (EditTagsButton is not null) EditTagsButton.Visibility = multiple ? Visibility.Collapsed : Visibility.Visible;
         if (!multiple && _playQueue is not null) StopPlayback();
@@ -526,14 +556,14 @@ public partial class MainWindow : Window
         (double Start, double End)? range = _clips.Count == 0 && MultipleToggle.IsChecked != true
             ? (0, _duration)
             : FramePlacement.FindGap(_duration, _clips.Select(clip => (clip.Start, clip.End)), _activeClip?.End);
-        if (range is null) { StatusLabel.Text = "No empty space large enough for a new cutting window."; return; }
+        if (range is null) { StatusLabel.Text = "No empty space is large enough for a new segment."; return; }
         var clip = NewClip($"{Path.GetFileNameWithoutExtension(OriginalSource)}_{_clips.Count + 1:00}", range.Value.Start, range.Value.End);
         var index = 0;
         while (index < _clips.Count && _clips[index].Start <= clip.Start) index++;
         _clips.Insert(index, clip);
         SelectClip(clip);
         RefreshWaveform();
-        StatusLabel.Text = "Added a cutting window in the available space.";
+        StatusLabel.Text = "Added a segment in the available space.";
     }
 
     private async void AutoSplit_Click(object sender, RoutedEventArgs e)
@@ -546,14 +576,15 @@ public partial class MainWindow : Window
             PauseBox.SelectAll();
             return;
         }
+        if (_clips.Count > 0 && !Confirm("Replace current segments?", "Automatic splitting will replace the current segments and their edits. Continue?")) return;
         try
         {
             StopPlayback();
-            SetBusy(true, "Detecting pauses and creating cutting windows…");
+            SetBusy(true, "Detecting pauses and creating segments…");
             var ranges = await AudioTools.FindPauseSplitsAsync(_sourceFile, _duration, pause);
             if (ranges.Count == 0)
             {
-                StatusLabel.Text = "No non-silent fragments were detected. Try making cuts manually.";
+                StatusLabel.Text = "No non-silent segments were detected. Try making cuts manually.";
                 return;
             }
             _clips.Clear();
@@ -563,7 +594,7 @@ public partial class MainWindow : Window
             SelectClip(_clips[0]);
             RefreshWaveform();
             var pauseDescription = pause is null ? "automatic pause" : $"{pause.Value.ToString("0.################", CultureInfo.CurrentCulture)}-second pause";
-            StatusLabel.Text = $"Created {_clips.Count} fragment{(_clips.Count == 1 ? string.Empty : "s")} using {pauseDescription}.";
+            StatusLabel.Text = $"Created {_clips.Count} segment{(_clips.Count == 1 ? string.Empty : "s")} using {pauseDescription}.";
         }
         catch (Exception exception) { ShowError("Could not split by pauses.\n\n" + exception.Message); }
         finally { SetBusy(false); }
@@ -611,7 +642,7 @@ public partial class MainWindow : Window
                 clips[i].Language = result.Language;
                 recognized++;
             }
-            StatusLabel.Text = $"Recognized {recognized} of {clips.Length} windows ({result.Language}) using Whisper small on {result.Device?.ToUpperInvariant() ?? "CPU"}. {result.Notice}";
+            StatusLabel.Text = $"Recognized {recognized} of {clips.Length} segments ({result.Language}) using Whisper small on {result.Device?.ToUpperInvariant() ?? "CPU"}. {result.Notice}";
             _lastRecognitionDetails = $"Last run: {result.Device?.ToUpperInvariant() ?? "CPU"}; language {result.Language}.\n{result.Notice}";
         }
         catch (Exception exception) { ShowError("Could not recognize voice.\n\n" + exception.Message); }
@@ -622,9 +653,10 @@ public partial class MainWindow : Window
     {
         var selected = ClipsForSave();
         if (_sourceFile is null || selected.Length == 0 || _isBusy) return;
-        var options = new SaveSelectionWindow(_hasVideo) { Owner = this };
+        var options = new SaveSelectionWindow(_hasVideo, selected.Select(clip => clip.Length)) { Owner = this };
         if (options.ShowDialog() != true) return;
-        if (options.Merge) await SaveMergedAsync(selected, options.Video);
+        if (options.Merge) await SaveMergedAsync(selected, options.Video, options.Timing);
+        else if (!options.Timing.IsDefault) await SaveProcessedSeparatelyAsync(selected, options.Video, options.Timing);
         else if (options.Video) SaveAllVideo_Click(sender, e);
         else if (MultipleToggle.IsChecked == true) SaveAll_Click(sender, e);
         else if (_activeClip is not null) await SaveClipAsync(_activeClip);
@@ -637,7 +669,7 @@ public partial class MainWindow : Window
         await SaveClipAsync(clip);
     }
 
-    private async Task SaveMergedAsync(CutClip[] clips, bool video)
+    private async Task SaveMergedAsync(CutClip[] clips, bool video, AudioTools.ExportTiming? timing = null)
     {
         if (_sourceFile is null || clips.Length == 0 || _isBusy || (video && !_hasVideo)) return;
         clips = clips.OrderBy(clip => clip.Start).ToArray();
@@ -649,7 +681,7 @@ public partial class MainWindow : Window
         var overwrite = false;
         if (folder is null)
         {
-            var dialog = new SaveFileDialog { Title = "Save merged segments", Filter = video ? "MP4 video (*.mp4)|*.mp4" : "MP3 audio (*.mp3)|*.mp3", DefaultExt = extension, AddExtension = true,
+            var dialog = new SaveFileDialog { Title = clips.Length == 1 ? "Save segment" : "Save merged segments", Filter = video ? "MP4 video (*.mp4)|*.mp4" : "MP3 audio (*.mp3)|*.mp3", DefaultExt = extension, AddExtension = true,
                 FileName = baseName, InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), OverwritePrompt = true };
             if (dialog.ShowDialog(this) != true) return;
             target = dialog.FileName; folder = Path.GetDirectoryName(target)!; overwrite = true;
@@ -666,14 +698,46 @@ public partial class MainWindow : Window
             ? new AudioTools.TrackTags(string.Join(" ", clips.Select(c => c.Title).Where(t => !string.IsNullOrWhiteSpace(t))), _settings.DefaultArtist, _settings.DefaultAlbum) : null;
         try
         {
-            SetBusy(true, "Saving merged segments…");
+            SetBusy(true, clips.Length == 1 ? "Saving segment…" : "Saving merged segments…");
+            var (token, progress) = BeginWork();
             var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
             await AudioTools.ExportMergedAsync(_sourceFile, target, clips.Select(c => new AudioTools.MediaRange(c.Start, c.End)).ToArray(), video, quality,
-                AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate), tags, AddVideoCover, overwrite);
+                AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate), tags, AddVideoCover, overwrite, token, progress, timing);
             StatusLabel.Text = "Saved " + Path.GetFileName(target);
         }
+        catch (OperationCanceledException) { StatusLabel.Text = "Export canceled. Existing files were kept."; }
         catch (Exception exception) { ShowError("Could not save merged segments.\n\n" + exception.Message); }
-        finally { SetBusy(false); }
+        finally { EndWork(); SetBusy(false); CloseAfterWork(); }
+    }
+
+    private async Task SaveProcessedSeparatelyAsync(CutClip[] clips, bool video, AudioTools.ExportTiming timing)
+    {
+        if (_sourceFile is null || _isBusy || clips.Length == 0 || (video && !_hasVideo)) return;
+        if (clips.Length == 1 && ConfiguredSaveFolder() is null) { await SaveMergedAsync(clips, video, timing); return; }
+        var folder = ConfiguredSaveFolder();
+        if (folder is null)
+        {
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for processed segments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
+            if (dialog.ShowDialog(this) != true) return;
+            folder = dialog.FolderName;
+        }
+        if (!Directory.Exists(folder)) { ShowError("The configured save folder is not available: " + folder); return; }
+        _lastSaveFolder = folder;
+        var quality = SelectedBitrate();
+        var kbps = int.Parse(quality[..^1], CultureInfo.InvariantCulture);
+        var items = clips.Select(clip => new BatchExport.Item(FilenameFormatter.Format(clip.Name, _clips.IndexOf(clip) + 1, clip.Language, quality, _settings), clip.Start, clip.End, TagsFor(clip), AddVideoCover)).ToArray();
+        try
+        {
+            SetBusy(true, "Saving processed segments…");
+            var (token, progress) = BeginWork();
+            var saved = await BatchExport.SaveProcessedAsync(_sourceFile, folder, items, video, quality, AudioTools.Mp3SampleRateOverride(kbps, _sourceSampleRate), timing, token, progress,
+                (current, total, name) => StatusLabel.Text = $"Saving {current} of {total}: {name}…");
+            StatusLabel.Text = $"Saved {saved.Count} {(video ? "MP4" : "MP3")} files in {folder}";
+        }
+        catch (OperationCanceledException) { StatusLabel.Text = "Export canceled. Completed files were kept."; }
+        catch (BatchExport.BatchExportException exception) { ShowError($"Saved {exception.SavedCount} of {items.Length} files before an error.\n\n{exception.Message}"); }
+        catch (Exception exception) { ShowError("Could not save processed segments.\n\n" + exception.Message); }
+        finally { EndWork(); SetBusy(false); CloseAfterWork(); }
     }
 
     private void RemoveClip_Click(object sender, RoutedEventArgs e)
@@ -718,7 +782,7 @@ public partial class MainWindow : Window
         _clips.RemoveAt(index);
         if (_activeClip == clip) SelectClip(_clips.Count == 0 ? null : _clips[Math.Min(index, _clips.Count - 1)]);
         RefreshWaveform();
-        StatusLabel.Text = "Cutting window removed.";
+        StatusLabel.Text = "Segment removed.";
     }
 
     private async void SaveAll_Click(object sender, RoutedEventArgs e)
@@ -728,7 +792,7 @@ public partial class MainWindow : Window
         var folder = ConfiguredSaveFolder();
         if (folder is null)
         {
-            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP3 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP3 segments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
             if (dialog.ShowDialog(this) != true) return;
             folder = dialog.FolderName;
         }
@@ -740,7 +804,7 @@ public partial class MainWindow : Window
         var items = selected.Select(clip => new BatchExport.Item(FilenameFormatter.Format(clip.Name, _clips.IndexOf(clip) + 1, clip.Language, quality, _settings), clip.Start, clip.End, TagsFor(clip), AddVideoCover)).ToArray();
         try
         {
-            SetBusy(true, "Saving fragments…");
+            SetBusy(true, "Saving segments…");
             var saved = await BatchExport.SaveAsync(_sourceFile, folder, items, quality, sampleRate,
                 (current, total, name) => StatusLabel.Text = $"Saving {current} of {total}: {name}…");
             StatusLabel.Text = $"Saved {saved.Count} MP3 files in {folder}";
@@ -749,7 +813,7 @@ public partial class MainWindow : Window
         {
             ShowError($"Saved {exception.SavedCount} of {items.Length} files before an error. Remaining files were not saved. A partial file may remain.\n\n{exception.Message}");
         }
-        catch (Exception exception) { ShowError("Could not save selected fragments.\n\n" + exception.Message); }
+        catch (Exception exception) { ShowError("Could not save selected segments.\n\n" + exception.Message); }
         finally { SetBusy(false); }
     }
 
@@ -761,7 +825,7 @@ public partial class MainWindow : Window
         var folder = ConfiguredSaveFolder();
         if (folder is null)
         {
-            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP4 fragments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = "Choose a folder for selected MP4 segments", InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), Multiselect = false };
             if (dialog.ShowDialog(this) != true) return;
             folder = dialog.FolderName;
         }
@@ -772,14 +836,14 @@ public partial class MainWindow : Window
             Path.ChangeExtension(FilenameFormatter.Format(clip.Name, _clips.IndexOf(clip) + 1, clip.Language, quality, _settings), ".mp4"), clip.Start, clip.End)).ToArray();
         try
         {
-            SetBusy(true, "Saving video fragments…");
+            SetBusy(true, "Saving video segments…");
             var saved = await BatchExport.SaveVideosAsync(_sourceFile, folder, items,
                 (current, total, name) => StatusLabel.Text = $"Saving video {current} of {total}: {name}…");
             StatusLabel.Text = $"Saved {saved.Count} MP4 files in {folder}";
         }
         catch (BatchExport.BatchExportException exception)
         { ShowError($"Saved {exception.SavedCount} of {items.Length} videos before an error. Remaining files were not saved.\n\n{exception.Message}"); }
-        catch (Exception exception) { ShowError("Could not save selected video fragments.\n\n" + exception.Message); }
+        catch (Exception exception) { ShowError("Could not save selected video segments.\n\n" + exception.Message); }
         finally { SetBusy(false); }
     }
 
@@ -806,7 +870,7 @@ public partial class MainWindow : Window
         }
         var dialog = new SaveFileDialog
         {
-            Title = "Save MP3 fragment",
+            Title = "Save MP3 segment",
             Filter = "MP3 audio (*.mp3)|*.mp3",
             DefaultExt = ".mp3",
             AddExtension = true,
@@ -885,7 +949,7 @@ public partial class MainWindow : Window
         }
         if (_activeClip is null)
         {
-            SelectionTimeLabel.Text = "No cutting window";
+            SelectionTimeLabel.Text = "No segment selected";
             SelectionLengthLabel.Text = string.Empty;
             PlaySelectionButton.IsEnabled = false;
         }
@@ -918,7 +982,7 @@ public partial class MainWindow : Window
         var bytes = duration * kbps * 1000 / 8;
         var size = bytes >= 1_000_000 ? $"{bytes / 1_000_000:0.##} MB" : $"{bytes / 1000:0.#} KB";
         SelectionSummary.Text = $"Selected: {TimeFormat.Short(duration)} · MP3 ≈ {size}";
-        SaveSelectedButton.Content = $"Save selected ({saveCount}) as…";
+        SaveSelectedButton.Content = MultipleToggle.IsChecked == true ? $"Save selected ({saveCount}) as…" : "Save current segment as…";
         SaveSelectedButton.IsEnabled = !_isBusy && _sourceFile is not null && saveCount > 0;
     }
 
@@ -988,7 +1052,7 @@ public partial class MainWindow : Window
             await FrameIndexRenderer.SaveAsync(source, save.FileName, start, frames, options, progress.Cancellation.Token, report);
             StatusLabel.Text = $"Saved {Path.GetFileName(save.FileName)}";
         }
-        catch (OperationCanceledException) { StatusLabel.Text = "Index picture cancelled."; }
+        catch (OperationCanceledException) { StatusLabel.Text = "Index picture canceled."; }
         catch (Exception exception) { ShowError("Could not create the index picture.\n\n" + exception.Message); }
         finally { progress.Finished = true; progress.Close(); progress.Cancellation.Dispose(); SetBusy(false); }
     }
@@ -1017,7 +1081,7 @@ public partial class MainWindow : Window
             var saved = Directory.EnumerateFiles(folder, "frame_*.png").Count();
             StatusLabel.Text = $"Saved {saved} frames in {folder}";
         }
-        catch (OperationCanceledException) { StatusLabel.Text = Directory.Exists(folder) ? $"Cancelled. Partial frames remain in {folder}" : "Frame export cancelled."; }
+        catch (OperationCanceledException) { StatusLabel.Text = Directory.Exists(folder) ? $"Canceled. Partial frames remain in {folder}" : "Frame export canceled."; }
         catch (Exception exception) { ShowError($"Could not export video frames.\n\n{exception.Message}\n\nPartial frames, if any, remain in {folder}"); }
         finally { progress.Finished = true; progress.Close(); progress.Cancellation.Dispose(); SetBusy(false); }
     }
@@ -1032,12 +1096,12 @@ public partial class MainWindow : Window
     {
         if (_sourceFile is null || !_hasVideo || _isBusy) return;
         var mp3Name = FilenameFormatter.Format(clip.Name, Math.Max(1, _clips.IndexOf(clip) + 1), clip.Language, SelectedBitrate(), _settings);
-        var dialog = new SaveFileDialog { Title = "Save video fragment", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true, FileName = Path.ChangeExtension(mp3Name, ".mp4"), InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), OverwritePrompt = true };
+        var dialog = new SaveFileDialog { Title = "Save video segment", Filter = "MP4 video (*.mp4)|*.mp4", DefaultExt = ".mp4", AddExtension = true, FileName = Path.ChangeExtension(mp3Name, ".mp4"), InitialDirectory = _lastSaveFolder ?? Path.GetDirectoryName(OriginalSource), OverwritePrompt = true };
         if (dialog.ShowDialog(this) != true) return;
         if (IsSourcePath(dialog.FileName)) { ShowError("Choose a different filename so the source file is preserved."); return; }
         _lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
-        try { SetBusy(true, "Saving video fragment…"); await AudioTools.ExportVideoAsync(_sourceFile, dialog.FileName, clip.Start, clip.End); StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}"; }
-        catch (Exception exception) { ShowError("Could not save the video fragment.\n\n" + exception.Message); }
+        try { SetBusy(true, "Saving video segment…"); await AudioTools.ExportVideoAsync(_sourceFile, dialog.FileName, clip.Start, clip.End); StatusLabel.Text = $"Saved {Path.GetFileName(dialog.FileName)}"; }
+        catch (Exception exception) { ShowError("Could not save the video segment.\n\n" + exception.Message); }
         finally { SetBusy(false); }
     }
 
@@ -1131,8 +1195,45 @@ public partial class MainWindow : Window
         MessageBox.Show(this, message, "MediaScissors", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
+    private bool Confirm(string title, string message) => ConfirmationHandler?.Invoke(title, message) ??
+        MessageBox.Show(this, message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+    private (CancellationToken Token, IProgress<double> Progress) BeginWork()
+    {
+        var source = _workCancellation = new CancellationTokenSource();
+        WorkProgress.IsIndeterminate = false; WorkProgress.Value = 0; WorkProgress.Visibility = Visibility.Visible;
+        CancelWorkButton.IsEnabled = true; CancelWorkButton.Visibility = Visibility.Visible;
+        return (source.Token, new Progress<double>(value => { if (_workCancellation == source) WorkProgress.Value = Math.Clamp(value * 100, 0, 100); }));
+    }
+
+    private void CancelWork_Click(object sender, RoutedEventArgs e)
+    {
+        CancelWorkButton.IsEnabled = false;
+        StatusLabel.Text = "Canceling…";
+        _workCancellation?.Cancel();
+    }
+
+    private void EndWork()
+    {
+        _workCancellation?.Dispose(); _workCancellation = null;
+        WorkProgress.Visibility = CancelWorkButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void CloseAfterWork()
+    {
+        if (_closeAfterCancellation) { _closeAfterCancellation = false; Dispatcher.BeginInvoke(Close); }
+    }
+
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (_isBusy)
+        {
+            e.Cancel = true;
+            if (_workCancellation is not null && Confirm("Cancel and close?", "The current operation will be canceled. Close MediaScissors?"))
+            { _closeAfterCancellation = true; CancelWork_Click(this, new RoutedEventArgs()); }
+            else if (_workCancellation is null) StatusLabel.Text = "Please wait for the current operation to finish.";
+            return;
+        }
         _playbackTimer.Stop();
         _player.Close();
         DeleteTemporarySource(_temporarySource);

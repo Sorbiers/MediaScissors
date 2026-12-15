@@ -48,6 +48,14 @@ public partial class SubtitleWindow : Window
         OfflineModelBox.Text = File.Exists(settings?.SubtitleTranslationModel) ? settings!.SubtitleTranslationModel : File.Exists(compact) ? compact : File.Exists(bundled) ? bundled : "";
         CurrentScope.IsEnabled = hasClip;
         ScopeBox.SelectedIndex = hasClip ? 1 : 0;
+        SourceBox.Items.Add(new ComboBoxItem { Content = "Auto", Tag = "auto" });
+        foreach (var (code, name) in LanguageCatalog.All.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            SourceBox.Items.Add(new ComboBoxItem { Content = name, Tag = code });
+            TargetBox.Items.Add(new ComboBoxItem { Content = name, Tag = code });
+        }
+        SourceBox.SelectedIndex = 0;
+        TargetBox.SelectedItem = TargetBox.Items.Cast<ComboBoxItem>().First(item => (string)item.Tag == "en");
         foreach (ComboBoxItem item in SourceBox.Items) if ((string)item.Tag == language) SourceBox.SelectedItem = item;
         CueList.ItemsSource = _cues;
         SaveVideoButton.IsEnabled = hasVideo;
@@ -118,13 +126,13 @@ public partial class SubtitleWindow : Window
             _start = start; _end = end; _detectedLanguage = result.Language; _translatedLanguage = null; _generated = true;
             Busy(false, $"Recognized {_cues.Count} lines ({result.Language}) on {result.Device?.ToUpperInvariant() ?? "CPU"}. Edit times and text before saving. {result.Notice}");
         }
-        catch (OperationCanceledException) when (_recognitionCancellation?.IsCancellationRequested == true) { Busy(false, "Recognition cancelled. Existing subtitles were kept."); }
+        catch (OperationCanceledException) when (_recognitionCancellation?.IsCancellationRequested == true) { Busy(false, "Recognition canceled. Existing subtitles were kept."); }
         catch (Exception ex) { Busy(false, "Recognition failed. Existing subtitles were kept."); Error(ex); }
         finally { CancelRecognitionButton.IsEnabled = false; _recognitionCancellation?.Dispose(); _recognitionCancellation = null; }
     }
 
     private void CancelRecognition_Click(object sender, RoutedEventArgs e)
-    { CancelRecognitionButton.IsEnabled = false; _recognitionCancellation?.Cancel(); EditorStatus.Text = "Cancelling recognition…"; }
+    { CancelRecognitionButton.IsEnabled = false; _recognitionCancellation?.Cancel(); EditorStatus.Text = "Canceling recognition…"; }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e) => await CheckServerAsync(false);
     private async void RefreshModels_Click(object sender, RoutedEventArgs e) => await CheckServerAsync(true);
@@ -158,10 +166,11 @@ public partial class SubtitleWindow : Window
         if (!_generated || _cues.Count == 0) { Error(new InvalidOperationException("Recognize speech or add subtitle lines first.")); return; }
         var model = ModelBox.SelectedItem as string;
         var mode = Choice(TranslationModeBox);
+        if (_detectedLanguage == "auto" && Choice(SourceBox) != "auto") _detectedLanguage = Choice(SourceBox);
         if (mode == "server" && model is null) { Error(new InvalidOperationException("Refresh and select an LM Studio model first.")); return; }
         if ((mode == "offline" || model is null) && !File.Exists(OfflineModelBox.Text)) { Error(new InvalidOperationException("Choose an offline GGUF model, or refresh and select an LM Studio model.")); return; }
-        if (_detectedLanguage is not ("en" or "fr" or "ru") || _detectedLanguage == Choice(TargetBox))
-        { Error(new InvalidOperationException("Choose different English, French or Russian source and target languages.")); return; }
+        if (!LanguageCatalog.All.Any(item => item.Code == _detectedLanguage) || _detectedLanguage == Choice(TargetBox))
+        { Error(new InvalidOperationException("Choose different source and target languages. If you added lines manually, select the speech language first.")); return; }
         if (_cues.Any(c => string.IsNullOrWhiteSpace(c.Original))) { Error(new InvalidOperationException("Fill in the original text in every row first.")); return; }
         if (_cues.Any(c => !string.IsNullOrWhiteSpace(c.Translation)) && MessageBox.Show(this, "Replace the current translations and edits?", "Subtitles", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         try
@@ -212,7 +221,7 @@ public partial class SubtitleWindow : Window
             var skipped = _cues.Count(cue => cue.HasTranslationError);
             Busy(false, skipped > 0 ? $"Translated to {target}; {skipped} lines were skipped. Edit the highlighted lines or omit them when saving." : $"Translated to {target}. {deviceNotice} Review the translation before saving.");
         }
-        catch (OperationCanceledException) when (_translationCancellation?.IsCancellationRequested == true) { Busy(false, "Translation cancelled. Completed lines were kept."); }
+        catch (OperationCanceledException) when (_translationCancellation?.IsCancellationRequested == true) { Busy(false, "Translation canceled. Completed lines were kept."); }
         catch (Exception ex) { Busy(false, "Translation stopped. Completed lines were kept."); Error(ex); }
         finally { CancelTranslationButton.IsEnabled = false; _translationCancellation?.Dispose(); _translationCancellation = null; }
     }
@@ -221,7 +230,7 @@ public partial class SubtitleWindow : Window
     {
         CancelTranslationButton.IsEnabled = false;
         _translationCancellation?.Cancel();
-        EditorStatus.Text = "Cancelling translation…";
+        EditorStatus.Text = "Canceling translation…";
     }
 
     private void FindSkipped_Click(object sender, RoutedEventArgs e)

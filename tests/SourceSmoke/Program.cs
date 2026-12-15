@@ -23,6 +23,7 @@ internal static class Program
         if (args[0] == "--subtitle-translation") { Task.Run(SubtitleSmokeTests.RunTranslationAsync).GetAwaiter().GetResult(); return; }
         if (args[0] == "--subtitle-recognition") { Task.Run(SubtitleSmokeTests.RunRecognitionAsync).GetAwaiter().GetResult(); return; }
         if (args[0] == "--subtitle-offline") { Task.Run(SubtitleSmokeTests.RunOfflineAsync).GetAwaiter().GetResult(); return; }
+        if (args[0] == "--subtitle-offline-languages") { Task.Run(SubtitleSmokeTests.RunOfflineLanguagesAsync).GetAwaiter().GetResult(); return; }
         if (args[0] == "--subtitle-user-video") { Task.Run(SubtitleSmokeTests.RunUserVideoAsync).GetAwaiter().GetResult(); return; }
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var window = new MainWindow();

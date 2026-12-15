@@ -8,6 +8,16 @@ import unicodedata
 
 active_device = "cpu"
 
+def audio_chunks(duration, chunk_seconds=300, overlap=1):
+    """Yield bounded decode ranges and their non-overlapping ownership ranges."""
+    start = 0.0
+    while start < duration:
+        end = min(duration, start + chunk_seconds)
+        decode_start = max(0.0, start - overlap)
+        decode_end = min(duration, end + overlap)
+        yield decode_start, decode_end - decode_start, start, end
+        start = end
+
 def filename_text(text, transliterate=True):
     if not transliterate:
         text = unicodedata.normalize("NFC", text)
@@ -66,23 +76,29 @@ def main():
         language = info.language
     results = []
     for index, clip in enumerate(request["clips"]):
-        emit({"event": "stage", "message": "Preparing audio"})
-        audio = decode_pcm(clip["start"], clip["end"] - clip["start"])
-        emit({"event": "stage", "message": "Recognizing speech"})
-        segments, info = model.transcribe(audio, language=language, beam_size=5, vad_filter=False,
-                                          condition_on_previous_text=False)
-        if language is None:
-            language = info.language
         collected = []
-        for segment in segments:
-            collected.append(segment)
-            if segment.text.strip():
-                emit({"event": "segment", "clip": index, "start": segment.start, "end": segment.end,
-                      "text": segment.text.strip(), "language": language, "device": active_device})
-        text = " ".join(segment.text.strip() for segment in collected if segment.text.strip()).strip()
+        duration = clip["end"] - clip["start"]
+        for offset, length, core_start, core_end in audio_chunks(duration):
+            emit({"event": "stage", "message": "Preparing audio"})
+            audio = decode_pcm(clip["start"] + offset, length)
+            emit({"event": "stage", "message": "Recognizing speech"})
+            segments, info = model.transcribe(audio, language=language, beam_size=5, vad_filter=False,
+                                              condition_on_previous_text=False)
+            if language is None:
+                language = info.language
+            for segment in segments:
+                start = max(0.0, offset + segment.start)
+                end = min(duration, offset + segment.end)
+                midpoint = (start + end) / 2
+                text = segment.text.strip()
+                if not text or end <= start or midpoint < core_start or (midpoint >= core_end and core_end < duration):
+                    continue
+                collected.append({"start": start, "end": end, "text": text})
+                emit({"event": "segment", "clip": index, "start": start, "end": end,
+                      "text": text, "language": language, "device": active_device})
+        text = " ".join(segment["text"] for segment in collected)
         results.append({"text": text, "name": filename_text(text, request.get("transliterate", True)),
-                        "segments": [{"start": segment.start, "end": segment.end, "text": segment.text.strip()}
-                                     for segment in collected if segment.text.strip()]})
+                        "segments": collected})
     response = {"language": language, "results": results, "device": active_device}
     if streaming:
         emit({"event": "result", "value": response})

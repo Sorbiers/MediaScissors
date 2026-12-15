@@ -2,6 +2,9 @@ FFmpeg Windows x64 static GPL build from FFmpeg-Builds (BtbN)
 Release branch: 9.1, build 2026-12-11
 Source: https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7
 Builds: https://github.com/BtbN/FFmpeg-Builds
+Build release: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-11-12-45
+Build scripts revision: https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/572b5a81cf03f3b5cee8763e21d8bac1201edf0b
+Build run: https://github.com/FFmpeg-Builds/FFmpeg-Builds/actions/runs/48779815052
 Archive SHA-256: 5533924cb753e4d19b0a50d87adee690766718308434965a06df743459367cc3
 License: GPL v3; see FFMPEG-LICENSE.txt
 
