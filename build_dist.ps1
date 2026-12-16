@@ -1,4 +1,4 @@
-param([switch] $Full, [switch] $StageOnly, [switch] $IncludeTranslationModel, [switch] $PublicPackage, [switch] $Archive)
+param([switch] $Full, [switch] $StageOnly, [switch] $PublicPackage, [switch] $Archive)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -91,48 +91,6 @@ function Copy-FullTranslationRuntime([string] $destination) {
     if (-not (Test-Path -LiteralPath (Join-Path $destination 'llama\llama-server.exe') -PathType Leaf)) {
         throw 'The offline translation engine is missing. Run install_llama.ps1 before building.'
     }
-    if ($IncludeTranslationModel -and -not $PublicPackage) {
-    $translationModel = if ($env:MEDIASCISSORS_TRANSLATION_MODEL) { $env:MEDIASCISSORS_TRANSLATION_MODEL } else {
-        'F:\LMStudio\lmstudio-community\Mistral-Small-3.2-24B-Instruct-2506-GGUF\Mistral-Small-3.2-24B-Instruct-2506-Q4_K_M.gguf'
-    }
-    if (-not (Test-Path -LiteralPath $translationModel -PathType Leaf)) {
-        throw 'Offline GGUF translation model not found. Set MEDIASCISSORS_TRANSLATION_MODEL to the full path of a suitable GGUF model.'
-    }
-    $inputFile = Get-Item -LiteralPath $translationModel
-    if ($inputFile.Extension -ne '.gguf' -or $inputFile.Length -lt 100000000) { throw 'The translation model must be a complete GGUF file.' }
-    $stream = [IO.File]::OpenRead($inputFile.FullName)
-    try {
-        $magic = [byte[]]::new(4)
-        if ($stream.Read($magic, 0, 4) -ne 4 -or [Text.Encoding]::ASCII.GetString($magic) -ne 'GGUF') { throw 'The translation model does not have a GGUF header.' }
-    } finally { $stream.Dispose() }
-    $folder = Join-Path $destination 'models\translation'
-    New-Item -ItemType Directory -Path $folder -Force | Out-Null
-    $target = Join-Path $folder 'model.gguf'
-    Write-Host "Copying the offline translation model ($([math]::Round($inputFile.Length / 1GB, 1)) GB). This can take several minutes..."
-    Copy-Item -LiteralPath $inputFile.FullName -Destination $target
-    if ((Get-Item -LiteralPath $target).Length -ne $inputFile.Length) { throw 'The offline translation model copy is incomplete.' }
-    Write-Host 'Verifying the translation model copy...'
-    if ((Get-FileHash -LiteralPath $inputFile.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) {
-        throw 'The offline translation model copy failed verification.'
-    }
-    $compactModel = if ($env:MEDIASCISSORS_COMPACT_MODEL) { $env:MEDIASCISSORS_COMPACT_MODEL } else { Join-Path $distPath 'models\translation\Qwen3.5-4B-Q4_K_M.gguf' }
-    if ($env:MEDIASCISSORS_COMPACT_MODEL -and -not (Test-Path -LiteralPath $compactModel -PathType Leaf)) { throw 'MEDIASCISSORS_COMPACT_MODEL does not point to a file.' }
-    if (Test-Path -LiteralPath $compactModel -PathType Leaf) {
-        $compactFile = Get-Item -LiteralPath $compactModel
-        if ($compactFile.Extension -ne '.gguf' -or $compactFile.Length -lt 100000000) { throw 'The compact translation model must be a complete GGUF file.' }
-        $compactStream = [IO.File]::OpenRead($compactFile.FullName)
-        try {
-            $magic = [byte[]]::new(4)
-            if ($compactStream.Read($magic, 0, 4) -ne 4 -or [Text.Encoding]::ASCII.GetString($magic) -ne 'GGUF') { throw 'The compact model does not have a GGUF header.' }
-        } finally { $compactStream.Dispose() }
-        $compactTarget = Join-Path $folder 'Qwen3.5-4B-Q4_K_M.gguf'
-        Write-Host 'Copying and verifying the optional compact translation model...'
-        Copy-Item -LiteralPath $compactModel -Destination $compactTarget
-        if ((Get-FileHash -LiteralPath $compactModel -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $compactTarget -Algorithm SHA256).Hash) {
-            throw 'The compact model copy failed verification.'
-        }
-    }
-    }
     $cudaSource = if ($env:MEDIASCISSORS_CUDA_DIR) { $env:MEDIASCISSORS_CUDA_DIR } elseif (Test-Path -LiteralPath (Join-Path $projectRoot 'tools\cuda\cublas64_12.dll')) {
         Join-Path $projectRoot 'tools\cuda'
     } else { Join-Path $projectRoot 'build\cuda-test' }
@@ -178,7 +136,8 @@ function Preserve-TranslationModels([string] $previous, [string] $destination) {
 }
 
 try {
-    if ($PublicPackage -and (-not $Full -or -not $StageOnly)) { throw 'PublicPackage requires Full and StageOnly; it cannot replace DIST.' }
+    # The public package contains only MediaScissors itself; install_prerequisites.ps1 installs everything external.
+    if ($PublicPackage -and ($Full -or -not $StageOnly)) { throw 'PublicPackage requires StageOnly, cannot be combined with Full, and never replaces DIST.' }
     if ($Archive -and -not $PublicPackage) { throw 'Archive requires PublicPackage.' }
     if (-not $distPath.Equals((Join-Path $projectRoot 'DIST'), [StringComparison]::OrdinalIgnoreCase) -or
         -not $stagePath.StartsWith($buildPath.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -207,7 +166,11 @@ try {
     if ($running -and -not $StageOnly) { throw 'Close MediaScissors or Audio Cutter, or wait for the CLI running from DIST before building.' }
 
     New-Item -ItemType Directory -Path $stagePath -Force | Out-Null
-    if ($Full) {
+    if ($PublicPackage) {
+        Write-Host 'Publishing a framework-dependent Windows x64 executable...'
+        & dotnet publish (Join-Path $projectRoot 'MediaScissors.csproj') -c Release -r win-x64 --self-contained false -o $stagePath -p:PublishSingleFile=true -p:NuGetAudit=false
+    }
+    elseif ($Full) {
         Write-Host 'Publishing a self-contained Windows x64 executable...'
         & dotnet publish (Join-Path $projectRoot 'MediaScissors.csproj') -c Release -r win-x64 --self-contained true -o $stagePath -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:RuntimeFrameworkVersion=10.0.16 -p:NuGetAudit=false
     }
@@ -218,7 +181,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Release publish failed; the existing DIST folder was not changed.' }
     $cliStage = Join-Path $stagePath '_cli-publish'
     Write-Host 'Publishing the console application...'
-    if ($Full) {
+    if ($PublicPackage) {
+        & dotnet publish (Join-Path $projectRoot 'cli\MediaScissors.Cli.csproj') -c Release -r win-x64 --self-contained false -o $cliStage -p:PublishSingleFile=true -p:ValidateExecutableReferencesMatchSelfContained=false -p:NuGetAudit=false
+    }
+    elseif ($Full) {
         & dotnet publish (Join-Path $projectRoot 'cli\MediaScissors.Cli.csproj') -c Release -r win-x64 --self-contained true -o $cliStage -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:RuntimeFrameworkVersion=10.0.16 -p:NuGetAudit=false
     }
     else {
@@ -226,7 +192,7 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw 'Console publish failed; the existing DIST folder was not changed.' }
     $cliFiles = @('MediaScissors.Cli.exe')
-    if (-not $Full) { $cliFiles += @('MediaScissors.Cli.dll', 'MediaScissors.Cli.deps.json', 'MediaScissors.Cli.runtimeconfig.json') }
+    if (-not $Full -and -not $PublicPackage) { $cliFiles += @('MediaScissors.Cli.dll', 'MediaScissors.Cli.deps.json', 'MediaScissors.Cli.runtimeconfig.json') }
     foreach ($name in $cliFiles) {
         $path = Join-Path $cliStage $name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Console publish is missing $name; DIST was not changed." }
@@ -234,8 +200,18 @@ try {
     }
     Remove-ContentsSafely $cliStage $stagePath
     Remove-Item -LiteralPath $cliStage -Force
-    $required = @('MediaScissors.exe', 'MediaScissors.Cli.exe', 'ffmpeg.exe', 'ffprobe.exe', 'recognize_voice.py', 'install_gpu.bat', 'install_gpu.ps1')
-    if (-not $Full) { $required += @('MediaScissors.dll', 'MediaScissors.runtimeconfig.json') }
+    if ($PublicPackage) {
+        # Project content copies local FFmpeg and llama.cpp into the publish output; the public package installs them instead.
+        foreach ($name in @('ffmpeg.exe', 'ffprobe.exe')) { $path = Join-Path $stagePath $name; if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+        $stagedLlama = Join-Path $stagePath 'llama'
+        if (Test-Path -LiteralPath $stagedLlama) { Remove-ContentsSafely $stagedLlama $stagePath; Remove-Item -LiteralPath $stagedLlama -Force }
+    }
+    foreach ($name in @('install_prerequisites.ps1', 'install_prerequisites.bat', 'requirements-recognition-win64.lock')) {
+        Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination $stagePath
+    }
+    $required = @('MediaScissors.exe', 'MediaScissors.Cli.exe', 'recognize_voice.py', 'install_gpu.bat', 'install_gpu.ps1')
+    if (-not $PublicPackage) { $required += @('ffmpeg.exe', 'ffprobe.exe') }
+    if (-not $Full -and -not $PublicPackage) { $required += @('MediaScissors.dll', 'MediaScissors.runtimeconfig.json') }
     foreach ($name in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stagePath $name) -PathType Leaf)) { throw "Publish is missing $name; DIST was not changed." }
     }
@@ -257,19 +233,21 @@ try {
 
     if ($StageOnly) {
         if ($Archive) {
-            $requiredPublic = @('MediaScissors.exe', 'MediaScissors.Cli.exe', 'ffmpeg.exe', 'ffprobe.exe', 'runtime\python.exe', 'models\faster-whisper-small\model.bin', 'llama\llama-server.exe', 'cuda\cublas64_12.dll', 'FFMPEG-LICENSE.txt', 'FFMPEG-README.txt', 'THIRD-PARTY-SOURCES.md')
+            $requiredPublic = @('MediaScissors.exe', 'MediaScissors.Cli.exe', 'recognize_voice.py', 'install_prerequisites.ps1', 'install_prerequisites.bat', 'requirements-recognition-win64.lock', 'install_gpu.ps1', 'install_gpu.bat', 'LICENSE.txt', 'THIRD-PARTY-SOURCES.md')
             foreach ($name in $requiredPublic) { if (-not (Test-Path -LiteralPath (Join-Path $stagePath $name) -PathType Leaf)) { throw "Public package is missing $name" } }
             if (Get-ChildItem -LiteralPath $stagePath -Filter '*.gguf' -File -Recurse) { throw 'Public package unexpectedly contains a translation model.' }
-            if (Test-Path -LiteralPath (Join-Path $stagePath 'runtime\Lib\site-packages\av')) { throw 'Public package unexpectedly contains PyAV.' }
+            foreach ($name in @('models', 'runtime', 'llama', 'cuda', 'ffmpeg.exe', 'ffprobe.exe')) {
+                if (Test-Path -LiteralPath (Join-Path $stagePath $name)) { throw "Public package unexpectedly contains $name; external components belong to install_prerequisites." }
+            }
             $archivePath = Join-Path $buildPath ('MediaScissors-portable-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.zip')
             Write-Host "Creating portable archive: $archivePath"
             Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::CreateFromDirectory($stagePath, $archivePath, [IO.Compression.CompressionLevel]::Fastest, $false)
+            [IO.Compression.ZipFile]::CreateFromDirectory($stagePath, $archivePath, [IO.Compression.CompressionLevel]::Optimal, $false)
             $zip = [IO.Compression.ZipFile]::OpenRead($archivePath)
             try {
                 $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
                 foreach ($name in $requiredPublic) { if ($name.Replace('\', '/') -notin $entries) { throw "Archive is missing $name" } }
-                if (@($entries | Where-Object { $_ -match '(?i)\.gguf$|^runtime/Lib/site-packages/(av/|av\.libs/|av-[^/]+/)' }).Count) { throw 'Archive contains a forbidden translation model or PyAV.' }
+                if (@($entries | Where-Object { $_ -match '(?i)\.gguf$|^(models|runtime|llama|cuda)/|^ff(mpeg|probe)\.exe$' }).Count) { throw 'Archive contains a model or an external component.' }
             } finally { $zip.Dispose() }
             $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
             [IO.File]::WriteAllText($archivePath + '.sha256', ($hash + '  ' + [IO.Path]::GetFileName($archivePath) + "`n"), [Text.UTF8Encoding]::new($false))

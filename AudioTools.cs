@@ -539,7 +539,7 @@ public static class AudioTools
 
     private static Process Start(string tool, IEnumerable<string> arguments, bool redirectOutput, string? workingDirectory = null)
     {
-        var path = ResolveTool(tool) ?? throw new InvalidOperationException($"{tool}.exe was not found. Install FFmpeg or put it next to the app.");
+        var path = ResolveTool(tool) ?? throw new InvalidOperationException($"{tool}.exe was not found. Run install_prerequisites.bat in the MediaScissors folder, or put {tool}.exe next to the app.");
         var info = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = redirectOutput };
         if (workingDirectory is not null) info.WorkingDirectory = workingDirectory;
         foreach (var argument in arguments) info.ArgumentList.Add(argument);

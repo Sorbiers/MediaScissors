@@ -21,7 +21,7 @@ public sealed class DirectSubtitleTranslator : IAsyncDisposable
     public static async Task<DirectSubtitleTranslator> StartAsync(string model, bool preferGpu, CancellationToken cancellation)
     {
         var executable = Path.Combine(AppContext.BaseDirectory, "llama", "llama-server.exe");
-        if (!File.Exists(executable)) throw new InvalidOperationException("The offline translation engine is missing. Use the full portable build, or install llama.cpp in the llama folder beside the application.");
+        if (!File.Exists(executable)) throw new InvalidOperationException("The offline translation engine is missing. Run install_prerequisites.bat in the MediaScissors folder.");
         if (!File.Exists(model) || !Path.GetExtension(model).Equals(".gguf", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Choose an existing GGUF translation model.");
         var reservation = new TcpListener(IPAddress.Loopback, 0);

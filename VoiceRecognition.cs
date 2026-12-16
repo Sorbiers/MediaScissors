@@ -23,13 +23,13 @@ public static class VoiceRecognition
         var python = useBundledPython ? bundledPython : configuredPython;
         if (string.IsNullOrWhiteSpace(python)) python = @"D:\phraseSplitter\.venv\Scripts\python.exe";
         if (!File.Exists(python))
-            throw new InvalidOperationException("Speech recognition needs the phraseSplitter Python environment. Set MEDIASCISSORS_PYTHON to a Python executable with faster-whisper installed, or set up D:\\phraseSplitter\\.venv.");
+            throw new InvalidOperationException("Speech recognition needs its Python runtime. Run install_prerequisites.bat in the MediaScissors folder, or set MEDIASCISSORS_PYTHON to a Python executable with faster-whisper installed.");
         var script = Path.Combine(packageRoot, "recognize_voice.py");
         var ffmpeg = Path.Combine(packageRoot, "ffmpeg.exe");
         var bundledModel = Path.Combine(packageRoot, "models", "faster-whisper-small");
-        if (useBundledPython && !File.Exists(Path.Combine(bundledModel, "model.bin")))
-            throw new InvalidOperationException("The bundled speech model is missing. Keep the models folder beside MediaScissors.exe.");
-        var model = Directory.Exists(bundledModel) ? bundledModel : "small";
+        // The portable package downloads the pinned model into its models folder on first use.
+        var downloadModel = useBundledPython && !File.Exists(Path.Combine(bundledModel, "model.bin")) ? bundledModel : null;
+        var model = useBundledPython || Directory.Exists(bundledModel) ? bundledModel : "small";
         if (!File.Exists(script) || !File.Exists(ffmpeg))
             throw new InvalidOperationException("recognize_voice.py and ffmpeg.exe must be beside MediaScissors.exe.");
         async Task<Response> RunAsync(string chosenDevice)
@@ -49,7 +49,10 @@ public static class VoiceRecognition
             info.Environment["PYTHONHOME"] = Path.GetDirectoryName(bundledPython)!;
             info.Environment.Remove("PYTHONPATH");
             info.Environment["PYTHONNOUSERSITE"] = "1";
-            info.Environment["HF_HUB_OFFLINE"] = "1";
+            info.Environment["HF_HUB_OFFLINE"] = downloadModel is null ? "1" : "0";
+            info.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
+            info.Environment["HF_HUB_DISABLE_PROGRESS_BARS"] = "1";
+            info.Environment["HF_HUB_VERBOSITY"] = "error";
         }
         info.ArgumentList.Add(script);
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start speech recognition.");
@@ -72,7 +75,7 @@ public static class VoiceRecognition
         }
         var output = ReadOutputAsync();
         var error = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new { input = source, language, ffmpeg, model, transliterate, device = chosenDevice, stream = progress is not null, clips = clips.Select(c => new { start = c.Start, end = c.End }) }).AsMemory(), cancellation);
+        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new { input = source, language, ffmpeg, model, download_model = downloadModel, transliterate, device = chosenDevice, stream = progress is not null, clips = clips.Select(c => new { start = c.Start, end = c.End }) }).AsMemory(), cancellation);
         process.StandardInput.Close();
         await Task.WhenAll(output, error, process.WaitForExitAsync());
         cancellation.ThrowIfCancellationRequested();

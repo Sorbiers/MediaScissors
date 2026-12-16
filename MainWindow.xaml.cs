@@ -1089,7 +1089,7 @@ public partial class MainWindow : Window
     private void VoiceInfo_Click(object sender, RoutedEventArgs e) => MessageBox.Show(this,
         "Model: Whisper small, multilingual (approximately 244 million parameters; 99 languages).\n" +
         "Engine: faster-whisper / CTranslate2. CPU uses int8; NVIDIA CUDA uses int8/float16.\n" +
-        "The full distribution includes the model and runs offline. Change the device in Settings.\n\n" +
+        "The model (about 480 MB) is downloaded once on first use into the models folder; recognition then runs offline. Change the device in Settings.\n\n" +
         (_lastRecognitionDetails ?? "No recognition has been run this session."), "Voice recognition model", MessageBoxButton.OK, MessageBoxImage.Information);
 
     private async Task SaveVideoAsync(CutClip clip)
